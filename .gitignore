@@ -1,0 +1,13 @@
+.venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+data/*
+!data/README.md
+!data/manifest.json
+!data/interaction_manifest.json
+!data/conditional_manifest.json

@@ -1,0 +1,205 @@
+{
+  "atlas/E-CURD-115-configuration.xml": {
+    "bytes": 1101,
+    "sha256": "575e76ee613bd9735fc1dcf6b62c29299d052c6589b146392c6900a027853578",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments/E-CURD-115/E-CURD-115-configuration.xml"
+  },
+  "atlas/E-CURD-115_A-AFFY-44-analytics.tsv": {
+    "bytes": 1231418,
+    "sha256": "18ec923553b726220fb07db53e8c25a41bf72d99bd647a7fd784202a456a4561",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments/E-CURD-115/E-CURD-115_A-AFFY-44-analytics.tsv"
+  },
+  "atlas/E-GEOD-60590-analytics.tsv": {
+    "bytes": 1838172,
+    "sha256": "6449034927707b17b1ecf66b6c24a2f34bb7ccdecc8060b70cc74ea467c5b72d",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments/E-GEOD-60590/E-GEOD-60590-analytics.tsv"
+  },
+  "atlas/E-GEOD-60590-configuration.xml": {
+    "bytes": 7606,
+    "sha256": "a045b80bf2277fc072cf8d13b953e5f999750609b99b4450094031f31c61afc0",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments/E-GEOD-60590/E-GEOD-60590-configuration.xml"
+  },
+  "atlas/E-GTEX-8-configuration.xml": {
+    "bytes": 980167,
+    "sha256": "e706b6de59741de7a3ee49f24177b0d6a228e91b2e48e3e8cafb005784d88622",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments/E-GTEX-8/E-GTEX-8-configuration.xml"
+  },
+  "atlas/E-GTEX-8-tpms.tsv": {
+    "bytes": 44114700,
+    "sha256": "eb76e7df045fcb89f3fb5141238102ebdf67d799a8b596834a50673ecb09226c",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments/E-GTEX-8/E-GTEX-8-tpms.tsv"
+  },
+  "atlas/E-PROT-29-configuration.xml": {
+    "bytes": 4509,
+    "sha256": "0d3c02f111d859d84cc2d0b8830b8868d8efeb9e09cda9a3a60315bad962e185",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments/E-PROT-29/E-PROT-29-configuration.xml"
+  },
+  "atlas/E-PROT-29.tsv": {
+    "bytes": 2041437,
+    "sha256": "acd6beb18dd4807e9700a0ea723ee3dd6412ef11139e5607088399f1d7a8843e",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments/E-PROT-29/E-PROT-29.tsv"
+  },
+  "atlas/E-PROT-39-analytics.tsv": {
+    "bytes": 111105,
+    "sha256": "b841170a2ecd246be655296764bdce76dcab8b388f8753c2b0adacd0b2fe70ec",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments/E-PROT-39/E-PROT-39-analytics.tsv"
+  },
+  "atlas/E-PROT-39-configuration.xml": {
+    "bytes": 1717,
+    "sha256": "79f7bca6d99cb3464f68b7e249d3b55fef48f98b68ca332a97b9090069ebe40d",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments/E-PROT-39/E-PROT-39-configuration.xml"
+  },
+  "atlas/experiments.json": {
+    "bytes": 2610118,
+    "sha256": "a5c37dd389a0737a7d6363d1e15038d83a664f893714ede66e9102398cd7eeec",
+    "studies": 4562,
+    "url": "https://ftp.ebi.ac.uk/pub/databases/microarray/data/atlas/experiments.json"
+  },
+  "bgee/Caenorhabditis_elegans.parquet": {
+    "calls": 2563796
+  },
+  "bgee/Caenorhabditis_elegans_expr_simple_all_conditions.tsv.gz": {
+    "bytes": 14918310,
+    "sha256": "18c5e1f9e96c5bff68aed3a84bfff8651c329a1a2f62ec2a3a33cd838778e4ad",
+    "url": "https://www.bgee.org/ftp/bgee_v16_0/download/calls/expr_calls/Caenorhabditis_elegans_expr_simple_all_conditions.tsv.gz"
+  },
+  "bgee/Drosophila_melanogaster.parquet": {
+    "calls": 28730317
+  },
+  "bgee/Drosophila_melanogaster_expr_simple_all_conditions.tsv.gz": {
+    "bytes": 219993482,
+    "sha256": "9b12def2738c52c76420249fd509d8e59cd155894331a92a203ceb1dfa34e55d",
+    "url": "https://www.bgee.org/ftp/bgee_v16_0/download/calls/expr_calls/Drosophila_melanogaster_expr_simple_all_conditions.tsv.gz"
+  },
+  "bgee/Homo_sapiens.parquet": {
+    "calls": 104008565
+  },
+  "bgee/Homo_sapiens_expr_simple_all_conditions.tsv.gz": {
+    "bytes": 814804554,
+    "sha256": "fba4dd71db6723857a756e5188d4d5a8607a4c662fe9d8a87f3d978a2a7ea995",
+    "url": "https://www.bgee.org/ftp/bgee_v16_0/download/calls/expr_calls/Homo_sapiens_expr_simple_all_conditions.tsv.gz"
+  },
+  "bgee/Mus_musculus.parquet": {
+    "calls": 386566607
+  },
+  "bgee/Mus_musculus_expr_simple_all_conditions.tsv.gz": {
+    "bytes": 2416296418,
+    "sha256": "7c9e1e5308d7357fed2f78a264a48184998a9662ca3d5f2ecaa5c9fcde9d3153",
+    "url": "https://www.bgee.org/ftp/bgee_v16_0/download/calls/expr_calls/Mus_musculus_expr_simple_all_conditions.tsv.gz"
+  },
+  "bgee/Rattus_norvegicus.parquet": {
+    "calls": 54232047
+  },
+  "bgee/Rattus_norvegicus_expr_simple_all_conditions.tsv.gz": {
+    "bytes": 381756541,
+    "sha256": "1aaf0f2c54935bce6c49d3a0d0d3efaff0b724246a3346ac0a78dff6b8a2cb49",
+    "url": "https://www.bgee.org/ftp/bgee_v16_0/download/calls/expr_calls/Rattus_norvegicus_expr_simple_all_conditions.tsv.gz"
+  },
+  "goa/components.sqlite": {
+    "rows": 917805,
+    "rows_by_taxon": {
+      "10090": 234413,
+      "10116": 175336,
+      "284812": 31137,
+      "3702": 80016,
+      "559292": 44107,
+      "6239": 34162,
+      "7227": 52015,
+      "9606": 266619
+    }
+  },
+  "goa/go-basic.obo": {
+    "bytes": 32227785,
+    "sha256": "b08d45b268b8c24ccb2513dbbbc7d4df9f6521c099b413f79eb31e06e0fa3bcc",
+    "url": "https://current.geneontology.org/ontology/go-basic.obo"
+  },
+  "goa/goa_arabidopsis.gaf.gz": {
+    "bytes": 5623993,
+    "sha256": "7134d4def7d898a01115cfa1d3bae0b979170dd805b1311587fea1458569e8fe",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/GO/goa/ARABIDOPSIS/goa_arabidopsis.gaf.gz"
+  },
+  "goa/goa_fly.gaf.gz": {
+    "bytes": 3380488,
+    "sha256": "1d8dc1807aa2d3d1d938db4c67760c29b4afa369cc0b5ec6a2ff3372c9378713",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/GO/goa/FLY/goa_fly.gaf.gz"
+  },
+  "goa/goa_human.gaf.gz": {
+    "bytes": 11094299,
+    "sha256": "f89605b89a8692e9d5afd20cd12323f646666636ab3e72b314e253fce552f5fe",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/GO/goa/HUMAN/goa_human.gaf.gz"
+  },
+  "goa/goa_mouse.gaf.gz": {
+    "bytes": 9773622,
+    "sha256": "38f2e661b7e78ba5c554b16b407b0cf0f61a9b61dc3d1d28c8f7fae301f2ca6a",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/GO/goa/MOUSE/goa_mouse.gaf.gz"
+  },
+  "goa/goa_pombe.gaf.gz": {
+    "bytes": 502294,
+    "sha256": "ef53081737359dc9f490d27689a46181cf55340f78cd5ed2dbe18b4c3988e79b",
+    "url": "https://www.ebi.ac.uk/QuickGO/services/annotation/downloadSearch?taxonId=284812&aspect=cellular_component&geneProductType=protein&downloadLimit=100000"
+  },
+  "goa/goa_rat.gaf.gz": {
+    "bytes": 7784867,
+    "sha256": "5328e95aa7c541a7ec91e45f6fa9e80c678005e1b4f5dd22b86ee8072bfa9fe2",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/GO/goa/RAT/goa_rat.gaf.gz"
+  },
+  "goa/goa_worm.gaf.gz": {
+    "bytes": 2684758,
+    "sha256": "98112da269d6bb7459aab4337c1b662bb2fdf266eed18a16a9b131d8049185b6",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/GO/goa/WORM/goa_worm.gaf.gz"
+  },
+  "goa/goa_yeast.gaf.gz": {
+    "bytes": 2198201,
+    "sha256": "16ee8094afad45106ac16a3a0c9564c9bef0000ab25286088e2dea397f43c3db",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/GO/goa/YEAST/goa_yeast.gaf.gz"
+  },
+  "paxdb/10090.zip": {
+    "bytes": 11890992,
+    "sha256": "7b5defdcd9362cd0969a1db4f4e032b45a7df03f7c3ea73dc4faea874f2d4e57",
+    "url": "https://pax-db.org/downloads/6.1/datasets/10090.zip"
+  },
+  "paxdb/10116.zip": {
+    "bytes": 1990589,
+    "sha256": "a43bb9a1196852214ca1c2fa6716125bb6d129a816958118049cab7f5749ccb3",
+    "url": "https://pax-db.org/downloads/6.1/datasets/10116.zip"
+  },
+  "paxdb/284812.zip": {
+    "bytes": 288206,
+    "sha256": "da2a093d61916c3e3b70e561da463d87229bac86c1951ec565c280267a6c4a81",
+    "url": "https://pax-db.org/downloads/6.1/datasets/284812.zip"
+  },
+  "paxdb/3702.zip": {
+    "bytes": 4788389,
+    "sha256": "753eced0fc9a80858e08114b1eb954e7f4a4b19d1e3994235afb3dae429d6c8a",
+    "url": "https://pax-db.org/downloads/6.1/datasets/3702.zip"
+  },
+  "paxdb/4932.zip": {
+    "bytes": 972839,
+    "sha256": "7380b4aef65d8e995a8e068e9f57894fdfa32c9b5a96c382c1bfb266ae41fea3",
+    "url": "https://pax-db.org/downloads/6.1/datasets/4932.zip"
+  },
+  "paxdb/6239.zip": {
+    "bytes": 1330671,
+    "sha256": "7eabd88dbc342406ab8cb7e26d1862da379d19b60d8cfae641ba107e2cba6f0d",
+    "url": "https://pax-db.org/downloads/6.1/datasets/6239.zip"
+  },
+  "paxdb/7227.zip": {
+    "bytes": 2854999,
+    "sha256": "3f1ce70669ef3e2f6f83adc4855a887aa362a4e0e93a2828a679571cb29fa292",
+    "url": "https://pax-db.org/downloads/6.1/datasets/7227.zip"
+  },
+  "paxdb/9606.zip": {
+    "bytes": 27952060,
+    "sha256": "8117186d35a975bc7b43ccf5574e101a8d658438e830d5fb5088a09c9750ada9",
+    "url": "https://pax-db.org/downloads/6.1/datasets/9606.zip"
+  },
+  "paxdb/paxdb-uniprot-crossreferences.txt": {
+    "bytes": 85554748,
+    "sha256": "816a8ee5258b8e4118ba0b3485b5443e522542e4c2b9e41102b7951d496c87f8",
+    "url": "https://pax-db.org/downloads/6.1/paxdb-uniprot-crossreferences.txt"
+  },
+  "paxdb/paxdb.sqlite": {
+    "measurements": 4472727,
+    "studies": 792
+  }
+}

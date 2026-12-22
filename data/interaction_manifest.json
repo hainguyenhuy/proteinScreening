@@ -1,0 +1,52 @@
+{
+  "gencode/gencode.v50.annotation.gtf.gz": {
+    "assembly": "GRCh38",
+    "counts": {
+      "gene": 78733,
+      "transcript": 644292
+    },
+    "md5": "2d273848c6068682fabea72fae4896a9",
+    "release": "50",
+    "sha256": "83fba3e9b03f0b8c958f3595c6c350adc55f468abf8b0e47b6d5284cfe13a453",
+    "species": "human",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_50/gencode.v50.annotation.gtf.gz"
+  },
+  "gencode/gencode.vM39.annotation.gtf.gz": {
+    "assembly": "GRCm39",
+    "counts": {
+      "gene": 78289,
+      "transcript": 481871
+    },
+    "md5": "00de1ed79904a24be84704aa9d84adce",
+    "release": "M39",
+    "sha256": "ef1e939e7cd622fcf9de20049ad42ee54c1adf2bfecfa20b45bf37cdc81c52c8",
+    "species": "mouse",
+    "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M39/gencode.vM39.annotation.gtf.gz"
+  },
+  "rnainter/Download_data_RP.tar.gz": {
+    "counts": {
+      "interactions": 37067587
+    },
+    "release": "4.0",
+    "sha256": "7b4d7ea335c18fa63c56ec4316e6c167894777560504c69a649aadbbefa93001",
+    "url": "http://www.rnainter.org/raidMedia/download/Download_data_RP.tar.gz"
+  },
+  "trrust/trrust_rawdata.human.tsv": {
+    "counts": {
+      "records": 9396
+    },
+    "release": "2",
+    "sha256": "9b909319ccc8e36588b5a1bd3640e0dfba03936c6fc154cc4304d742bec11bed",
+    "species": "human",
+    "url": "https://www.grnpedia.org/trrust/data/trrust_rawdata.human.tsv"
+  },
+  "trrust/trrust_rawdata.mouse.tsv": {
+    "counts": {
+      "records": 7057
+    },
+    "release": "2",
+    "sha256": "4847c960c7c2ce0173b056184137b1cc71e8d61d1b1edc825247504ad882dd55",
+    "species": "mouse",
+    "url": "https://www.grnpedia.org/trrust/data/trrust_rawdata.mouse.tsv"
+  }
+}

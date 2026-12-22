@@ -1,0 +1,14 @@
+{
+  "aaindex1": {
+    "url": "https://www.genome.jp/ftp/db/community/aaindex/aaindex1",
+    "records": 566,
+    "sha256": "560f102dbee8ca9837186c4b2b93e253ea6efc58c88617234cef4e54bd61f676"
+  },
+  "swissprot": {
+    "url": "https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.dat.gz",
+    "release": "2026_04",
+    "records": 576073,
+    "md5": "05779136a543d28d8d0ae9488d313a5e",
+    "sha256": "efab9d9477a6f081e95d68683cbebaf97ce7149851ba02a7eebcc6b3ef3f9828"
+  }
+}
