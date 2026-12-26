@@ -1,0 +1,4 @@
+-r tools/molecular_tools/requirements.txt
+-r tools/interactional_tools/requirements.txt
+-r tools/conditional_tools/requirements.txt
+jsonschema>=4.21,<5

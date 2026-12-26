@@ -1,0 +1,124 @@
+# Protein screening
+
+The six [system prompts](screening/agent_prompts/) contain the text blocks from
+`prompt_sample.md` in order. [prompts.py](screening/prompts.py) loads them without
+appending text. [pipeline.py](screening/pipeline.py) supplies the data for each call.
+The [Explorer harness](harness/explorer/) is a separate, editable input.
+The earlier [run guide](RUNNING_LEGACY.md) and `legacy_*.py` describe the archived
+`experience-1` protocol. The CLI uses the standalone prompts.
+
+## Reproduce the evaluation
+
+Use the project root, Python 3.10 or newer and the [local datasets](data/README.md).
+The current experiment uses a local OpenAI-compatible Granite 4.2 8B endpoint with JSON
+schema support, one slot and 131072 context tokens. Set the variables for the actual
+server. The short-context default server is too small for the complete traces.
+
+```bash
+source .venv/bin/activate
+python -m pip install -r requirements-eval.txt
+export GRANITE_URL=http://127.0.0.1:18202/v1
+export GRANITE_MODEL=granite4.2-8b
+export GRANITE_CONTEXT=131072
+python -m screening.cohort data/example --limit 150
+python -m screening.experiment data/example --out runs/example --rounds 2
+python -m screening.score runs/example
+python -m screening audit runs/example
+```
+
+The cohort command uses the existing MoonProt studies index. Build it once with
+`python -m screening studies` if needed. Both commands use the read-only database
+URI from `MONGODB_URI` or a hidden prompt. Keep credentials out of the repository.
+The cohort contains the first eligible records by MoonProt ID with unique accessions
+and sequences, resolved species-matched mappings, function descriptions and indexed
+study material. Targets and feedback are separate files. The experiment reads a
+protein's feedback only after freezing its final prediction.
+
+Rerun the same experiment command to resume a stopped run. It checks the manifest,
+prompts, starting harness and completed tasks, restores the last completed Experience
+and archives any unfinished task before restarting it. Matching model and tool responses
+are revalidated and replayed up to the first mismatched request. The new trace links
+replayed responses to the archived attempt. Use separate directories for
+independent experiments. Keep data and runs private. Some tools access public online
+resources. Their availability and returned records can change.
+
+For live scores, run `python -m screening.score runs/example --watch` in a second
+terminal after the manifest appears. The watcher stops when all rows are scored.
+The scorer uses a local copy of
+[BioBERT-large-cased v1.1](https://huggingface.co/dmis-lab/biobert-large-cased-v1.1/tree/c6775648fdc33f369c4342679bcf0f2691e08b3c)
+in `data/models/biobert-large-cased-v1.1/`. It needs `config.json`, `vocab.txt` and
+`pytorch_model.bin`. Use `--model PATH` for another directory containing those files.
+
+## Follow a protein
+
+The manifest maps Task 1 through Task 150 to MoonProt IDs. Within each task, the
+application records every model request, reply, tool result and observable action
+in `events.jsonl`. The files below summarize the same records.
+
+| File | Purpose |
+| --- | --- |
+| `target.json` | Supplied sequence and mapped metadata |
+| `experience.json` | Prior lessons available to the three reviewers |
+| `H1/`, `H2/`, `H3/` | Complete Explorer files for each pass, including unchanged files |
+| `H1.json`, `H2.json`, `H3.json` | Compiled snapshots for inspection |
+| `round-N/harness.json` | Exact instruction keys and logical version used on pass N |
+| `round-N/graph.json` | Complete Explorer output with stable IDs, sources, contexts and limitations |
+| `round-N/prediction.json` | Ranked activities, evidence, pair assessments and conclusion |
+| `round-N/trajectories.json` | Explorer and Executor events that correspond to that graph and prediction |
+| `round-N/{agent,bio,chair}.json` | Independent proposals and Chair decision for a revision |
+| `round-N/context/pool/`, `round-N/adopted.diff` | Private candidate harnesses, candidate diffs and adopted changes |
+| `investigation.json` | Complete history of all passes and revisions |
+| `report.json` | Unchanged final Executor output forwarded by the Chair |
+| `feedback.json` | Held-out MoonProt functions and indexed study records |
+| `experience_after.json` | One Reflector's updated file for subsequent tasks |
+| `complete.json` | Successful end of this task |
+
+For two revisions, rounds 1 and 2 have reviews. Round 3 uses the last adopted
+instructions. The directory number always advances. The logical version advances
+only when the Chair actually changes the harness. A new protein starts with a fresh
+copy of the template. Earlier experience reaches the Explorer only through changes
+approved by the Chair. The Executor receives just the graph.
+
+The model server uses [JSON contracts](screening/contracts.py). Tool calls bind the
+target automatically. The Explorer references observed records by ID and assigns
+relations. The application expands the bindings into graph fields using the original
+observations, including the exact sequence. Repeated large objects in multi-pass
+inputs use JSON pointers. The two reviewers have independent calls with the same
+inputs. Each can submit one proposed edit per revision. The Chair can adopt up to
+two edits together. The file adapter checks the version, exact prior values, unique
+keys and supported script and plugin formats before publishing a new checkpoint.
+The Reflector sends up to two changed entries. The application preserves untouched
+lessons and prior references, then writes the complete versioned Experience file.
+Proposed lessons with case identifiers or copied study text stay in the private trace.
+When all entries are withheld, the previous version is retained.
+These transport bounds and finite text fields can limit a model's answer.
+
+## Read the scores
+
+The [scorer](screening/score.py) follows the
+[Prot2Text evaluation code](https://github.com/hadi-abdine/Prot2Text/blob/1bc9fcf7236cd7297974ed8d201545fa0491c93c/evaluate_prot2text.py#L105-L111)
+using BioBERT-large-cased v1.1 layer 24, unscaled BERTScore and no IDF weighting.
+
+* `all_pairs.csv` lists every predicted activity against every MoonProt reference description for the initial and final passes.
+* `per_function.csv` shows the best match by F1, the matched prediction ID and text, and the precision, recall and F1 of that pair for each reference. A missing prediction scores zero. Every source function is kept.
+* `per_protein.csv` gives equal weight to every reference function in the protein. A predicted activity can match multiple references. The separate one-to-one score maximizes total F1 while allowing each predicted activity at most once. Each unmatched reference scores zero. The joined score compares the two full lists as text.
+* `metrics.json` and `REPORT.md` average the per-protein scores with equal protein weights. The report is marked partial until all rows are available.
+
+These matching rules adapt the paper's text metric for the multi-function MoonProt task.
+The tools may retrieve known annotations containing the same information as the
+references. Treat this as a retrieval-assisted text evaluation. Correctness of
+conditions and independent function discovery require separate scientific checks.
+
+## Other commands
+
+```bash
+python -m screening backtest --ids 5 11 --model granite --rounds 2 \
+    --out runs/small --library runs/small/experience.json
+python -m screening predict example.fasta --model granite --rounds 2 \
+    --out runs/one --library runs/small/experience.json
+python -m pytest tests -q
+```
+
+The unlabeled prediction ends with the frozen report. Use `--harness PATH` to
+start from a particular Explorer file tree, and `--steps` for extra batches of tool
+calls. Keep historical JSONL experience files separate from this versioned JSON format.
