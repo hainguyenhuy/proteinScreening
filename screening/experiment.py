@@ -17,7 +17,7 @@ from .replay import Replay
 from .storage import Target, compact, save
 
 
-def run(dataset, root, rounds, model="granite"):
+def run(dataset, root, rounds, steps=2, model="granite"):
     manifest = read(dataset / "manifest.json")
     settings = {
         "model": model,
@@ -87,7 +87,15 @@ def run(dataset, root, rounds, model="granite"):
                 flush=True,
             )
             result = investigate(
-                target, tools, engine, folder, library, rounds, release, reference=name
+                target,
+                tools,
+                engine,
+                folder,
+                library,
+                rounds,
+                release,
+                steps=steps,
+                reference=name,
             )
             prior = read(folder / "experience_after.json")
             print(
@@ -107,11 +115,17 @@ def main():
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=2)
+    parser.add_argument(
+        "--steps",
+        type=int,
+        default=2,
+        help="Explorer tool batches per round; >1 lets it react to results within a round",
+    )
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
     with (args.out / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(args.dataset, args.out, args.rounds)
+        run(args.dataset, args.out, args.rounds, args.steps)
 
 
 if __name__ == "__main__":

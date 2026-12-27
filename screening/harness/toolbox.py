@@ -27,11 +27,49 @@ def providers():
     }
 
 
+# Tools the Explorer never sees or runs. They stay in tools/ because other tools, the setup
+# scripts and the standalone tests call them. This is the one place the Explorer's set is cut.
+EXCLUDED = frozenset(
+    {
+        # Duplicates swissprot_get, which reads a pinned local release.
+        "uniprot_get",
+        # The application resolves the protein before the Explorer starts.
+        "uniprot_search",
+        # Scale definitions are reference data, not evidence about the target.
+        "aaindex_search",
+        "aaindex_get",
+        # No tool produces the embeddings these need.
+        "faiss_create",
+        "faiss_search",
+        # string_partners resolves identifiers itself.
+        "string_resolve",
+        # Study catalog and design are navigation, not evidence.
+        "atlas_studies",
+        "atlas_design",
+        # They return the function itself. tools/leakage_audit.py measured how often their output
+        # shares words with the protein's reference function, beyond what other proteins' do.
+        # UniProt FUNCTION text.
+        "swissprot_get",
+        # Pathway and reaction names state what the protein does. Their participants need an
+        # event ID that only reactome_events supplies.
+        "reactome_events",
+        "reactome_participants",
+        # The structure title names the protein or enzyme. pdb_structures and structure_summary
+        # give the method, resolution and bound components without it.
+        "pdb_entry",
+    }
+)
+
+
 class Toolbox:
     def __init__(self, registry, target):
         self.registry = registry
         self.target = target
-        self.schemas = {i["name"]: i["input_schema"] for i in registry.list_tools()}
+        self.schemas = {
+            i["name"]: i["input_schema"]
+            for i in registry.list_tools()
+            if i["name"] not in EXCLUDED
+        }
         self.layers = providers()
         self.seen = {}
         self.actions = []

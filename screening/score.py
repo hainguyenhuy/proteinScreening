@@ -28,9 +28,15 @@ def extract(root, task):
     actual = read(path / "report.json")
     history = read(path / "investigation.json")
     feedback = read(path / "feedback.json")
+    # The report is the Chair's grounded final answer: it may drop or weaken the Executor's
+    # last prediction but may not invent a function or restate an activity.
+    executor_final = history[-1]["prediction"]
+    grounded = {(f["id"], f["activity"]) for f in actual["functions"]} <= {
+        (f["id"], f["activity"]) for f in executor_final["functions"]
+    }
     if (
         complete["passes"] != len(history)
-        or actual != history[-1]["prediction"]
+        or not grounded
         or task["accession"] != target["accession"]
         or task["accession"] != feedback["studies"]["protein_id"]
         or task["moonprot_id"] != feedback["studies"]["moonprot_id"]
@@ -77,7 +83,7 @@ def extract(root, task):
             r["chair_decision"]["decision"] == "ADOPT" for r in history[:-1]
         ),
         "supported_pair": any(p["status"] == "supported" for p in actual["pairs"]),
-        "prediction": predictions[-1],
+        "prediction": sentence(f["activity"] for f in actual["functions"]),
         "reference": reference,
         "initial_prediction": predictions[0],
         "conclusion": actual["conclusion"],

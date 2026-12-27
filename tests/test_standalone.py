@@ -20,12 +20,12 @@ from tools.catalog import AllTools
 
 def test_standalone_system_prompts_match_source():
     expected = {
-        "explorer": "ad2008d1bb87219db8a884c190abba2f9b585d83f7779bdcb0ebd43a5381cebd",
+        "explorer": "e3aaf5e493378b3b5aa6ee8840c126a638869d4cb967742c3c3f4176dc3d6495",
         "executor": "c7afa27335edc0cef46b80a5d6ff4812f11e534a2a1ac810ceacc1de44adcc12",
         "agent": "6eb19fb48b91d3e282eb98de46ff7eb66ab1924b36af1c0d4f57eb2fca9c77fe",
         "bio": "1ef2c22d665e3783625638bd0ccacc4f082a6b72db363de6bfec813f3983a151",
-        "chair": "8ce10126cd274f250e9dd7cd515bcf010b990d2cd37862d6405a676a53a41b0e",
-        "reflector": "cb4bcddfb214fa71da61d1508f3f2549e43e594ac8e0d5a4b34a7c13f40800a7",
+        "chair": "ffb371b734c6774f386011e5e284acfd9aed90342c8b5b86fbc7c70432ea7c20",
+        "reflector": "bb33b6da9bd710571c024f47a8681eb6078fe3926fc727ca683796b53eafcadc",
     }
     assert {
         role: hashlib.sha256(text.encode()).hexdigest()
@@ -74,6 +74,30 @@ def test_keyed_harness_is_atomic():
         )
         == h
     )
+
+
+def test_reported_setting_is_a_shared_cross_layer_context():
+    from screening.graph import Graph
+    from screening.evidence import records
+
+    target = Target(
+        sequence="ACDEF", accession="P00001", taxon=9606, species="Homo sapiens", gene="DEMO"
+    )
+    graph = Graph(target)
+    graph.ingest("sequence_properties", "molecular", {}, {"length": 5, "cell_type": "A"}, 1)
+    graph.ingest("string_partners", "relational", {}, [{"partner_symbol": "P2", "cell_type": "A"}], 1)
+    graph.ingest(
+        "goa_components", "conditional", {}, {"rows": [{"label": "nucleus", "cell_type": "B"}]}, 1
+    )
+    r = records(graph)
+    by_edge = {e["id"]: e for e in r["edges"]}
+    node_ids = {n["id"] for n in r["nodes"]}
+    for context in r["contexts"]:
+        assert set(context["node_ids"]) <= node_ids
+    # A reported setting reaches every layer, and observations in the same cell type share it.
+    assert by_edge["E1"]["layer"] == "molecular" and by_edge["E1"]["context_id"]
+    assert by_edge["E1"]["context_id"] == by_edge["E2"]["context_id"]
+    assert by_edge["E3"]["context_id"] not in (None, by_edge["E1"]["context_id"])
 
 
 def test_standalone_handoffs_and_offline_audit(tmp_path, monkeypatch):
@@ -125,7 +149,7 @@ def test_standalone_handoffs_and_offline_audit(tmp_path, monkeypatch):
                 "skills": [],
                 "calls": [],
                 "molecular": {"tool": "sequence_properties", "args": {}},
-                "relational": {"tool": "reactome_events", "args": {}},
+                "relational": {"tool": "string_partners", "args": {}},
                 "conditional": {"tool": "goa_components", "args": {}},
             }
         elif contract == "Graph":
@@ -148,6 +172,13 @@ def test_standalone_handoffs_and_offline_audit(tmp_path, monkeypatch):
                 "experience_used": [],
                 "reason": "No change.",
                 "edits": [],
+            }
+        elif role == "chair" and contract == "FinalReport":
+            assert set(context) == {"graph", "prediction", "experience"}
+            result = {
+                "assessment": "Grounded, nothing to qualify.",
+                "functions": {},
+                "conclusion": "Insufficient evidence.",
             }
         elif role == "chair":
             result = {
@@ -197,8 +228,10 @@ def test_standalone_handoffs_and_offline_audit(tmp_path, monkeypatch):
         "agent",
         "bio",
         "chair",
-    ] * 2 + ["explorer", "explorer", "executor", "reflector"]
-    assert read(folder / "report.json") == read(folder / "round-3/prediction.json")
+    ] * 2 + ["explorer", "explorer", "executor", "chair", "reflector"]
+    report = read(folder / "report.json")
+    assert report["functions"] == [] and report["chair_assessment"]
+    assert report["conclusion"] == "Insufficient evidence."
     assert read(uri) == prior
     assert audit_run(folder)[0]["passes"] == 3
     row = extract(tmp_path, {"task": 1, "accession": "P00001", "moonprot_id": 99})
@@ -229,7 +262,7 @@ def test_standalone_handoffs_and_offline_audit(tmp_path, monkeypatch):
         )
         assert audit_run(recovered)[0]["passes"] == 3
     save(folder / "report.json", {})
-    with pytest.raises(ValueError, match="changed final"):
+    with pytest.raises(ValueError, match="freeze boundary"):
         audit_run(folder)
 
 

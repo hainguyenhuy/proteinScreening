@@ -27,7 +27,7 @@ def success(kit, tool_name, **args):
 
 def test_discovery(kit):
     specs = kit.list_tools()
-    assert len({s["name"] for s in specs}) == len(specs) == 18
+    assert len({s["name"] for s in specs}) == len(specs) == 22
     json.dumps(specs)
     for s in specs:
         assert s["description"] and s["output_schema"]

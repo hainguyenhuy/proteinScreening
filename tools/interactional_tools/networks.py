@@ -3,12 +3,19 @@
 import re
 from typing import Annotated, Literal
 
+import networkx as nx
+import requests
 from pydantic import Field
 from typing_extensions import TypedDict
 
 from .._common import Accession, Limit, Offset, Provider, tool
 
 STRING = "https://string-db.org/api/json"
+# Official UniProt accession syntax. A shorter test would also accept gene symbols.
+UNIPROT = re.compile(
+    r"[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2}"
+)
+STRING_ID = re.compile(r"[0-9]+\.[A-Za-z0-9_.-]+")
 INTACT = "https://www.ebi.ac.uk/Tools/webservices/psicquic/intact/webservices/current/search/query"
 REACTOME = "https://reactome.org/ContentService/data"
 Taxon = Annotated[
@@ -47,29 +54,75 @@ CHANNELS = {
     "cooccurrence": "pscore",
     "coexpression": "ascore",
     "experiments": "escore",
-    "databases": "dscore",
-    "text_mining": "tscore",
 }
+# STRING also scores "databases" (curated pathway resources) and "text_mining" (literature
+# co-mentions). Both restate what papers say a protein does, so they are not returned and the
+# score is recomputed from the five channels above.
+PRIOR = 0.041
+
+
+def combine(scores):
+    """STRING's combination rule: remove the prior, combine as independent, add the prior back."""
+    rest = 1.0
+    for score in scores:
+        if score is not None and score > PRIOR:
+            rest *= 1 - (score - PRIOR) / (1 - PRIOR)
+    free = 1 - rest
+    return round(free + PRIOR * (1 - free), 3)
+
+
+def associations(rows, min_score):
+    """Rescore STRING rows from the retained channels and drop those below the threshold."""
+    kept = []
+    for row in rows:
+        evidence = {k: row.get(v) for k, v in CHANNELS.items()}
+        score = combine(evidence.values())
+        if score >= min_score:
+            kept.append((score, evidence, row))
+    kept.sort(key=lambda item: -item[0])
+    return kept
+
+
+class Module(TypedDict):
+    module: int
+    size: int
+    members: list[str]
+    strength_to_target: float
+    internal_links: int
+    density: float
 
 
 class StringTools(Provider):
     def _request(self, path, identifier, taxon, limit, **options):
-        r = self.session.post(
-            f"{STRING}/{path}",
-            data={
-                "identifiers": identifier,
-                "species": taxon,
-                "limit": limit,
-                "caller_identity": "proteinScreening",
-                **options,
-            },
-            timeout=(10, 45),
-        )
+        data = {
+            "identifiers": identifier,
+            "limit": limit,
+            "caller_identity": "proteinScreening",
+            **options,
+        }
+        if taxon is not None:
+            data["species"] = taxon
+        r = self.session.post(f"{STRING}/{path}", data=data, timeout=(10, 45))
         r.raise_for_status()
         rows = r.json()
         if not isinstance(rows, list):
             raise TypeError("Expected a list of STRING records")
         return rows
+
+    def _lookup(self, identifier, taxon, limit):
+        """Find STRING proteins. STRING lists species, not strains.
+
+        A target's taxon can be a strain, such as 559292 for S. cerevisiae S288C, and STRING
+        rejects it with HTTP 400. A UniProt accession belongs to one organism, so repeat the
+        lookup without a species. A gene symbol is ambiguous across species. Keep the error.
+        """
+        try:
+            return self._request("get_string_ids", identifier, taxon, limit)
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else None
+            if status != 400 or not UNIPROT.fullmatch(identifier.upper()):
+                raise
+        return self._request("get_string_ids", identifier, None, limit)
 
     @tool(identifier="P35637", taxon=9606)
     def string_resolve(
@@ -83,8 +136,24 @@ class StringTools(Provider):
                 taxon=row["ncbiTaxonId"],
                 description=row.get("annotation"),
             )
-            for row in self._request("get_string_ids", identifier, taxon, limit)
+            for row in self._lookup(identifier, taxon, limit)
         ]
+
+    def _resolve(self, identifier, taxon):
+        """Return (STRING ID, taxon) for an ID, accession or exact gene symbol, else None."""
+        if STRING_ID.fullmatch(identifier):
+            return identifier, taxon
+        # A symbol must match exactly. Never guess a different protein.
+        accession = UNIPROT.fullmatch(identifier.upper())
+        match = next(
+            (
+                row
+                for row in self._lookup(identifier, taxon, 5)
+                if accession or row["preferredName"].casefold() == identifier.casefold()
+            ),
+            None,
+        )
+        return None if match is None else (match["stringId"], match["ncbiTaxonId"])
 
     @tool(identifier="9606.ENSP00000254108", taxon=9606, limit=10)
     def string_partners(
@@ -95,12 +164,15 @@ class StringTools(Provider):
         network: Literal["functional", "physical"] = "functional",
         limit: PageSize = 10,
     ) -> list[Association]:
-        """Return STRING partners and evidence-channel scores on a 0–1 scale. Functional associations may be indirect. A missing channel is null. Prefer a resolved STRING ID."""
+        """Return STRING partners with a 0–1 score and its evidence channels: neighborhood, gene fusion, co-occurrence, co-expression and experiments. The text-mining and curated-database channels are left out and the score is recomputed without them. Functional associations may be indirect. A missing channel is null. An accession or gene symbol is resolved to a STRING ID first. An empty list means STRING has no record for it."""
+        found = self._resolve(identifier, taxon)
+        if found is None:
+            return []
+        # The rescored value is never above STRING's own, so ask for extra rows to fill the page.
         rows = self._request(
             "interaction_partners",
-            identifier,
-            taxon,
-            limit,
+            *found,
+            min(100, limit * 3),
             required_score=round(min_score * 1000),
             network_type=network,
         )
@@ -111,12 +183,86 @@ class StringTools(Provider):
                 partner_id=row["stringId_B"],
                 partner_symbol=row["preferredName_B"],
                 taxon=row["ncbiTaxonId"],
-                score=row["score"],
-                evidence={k: row.get(v) for k, v in CHANNELS.items()},
+                score=score,
+                evidence=evidence,
             )
-            for row in rows
-            if float(row["score"]) >= min_score
+            for score, evidence, row in associations(rows, min_score)[:limit]
         ]
+
+    @tool(identifier="9606.ENSP00000342026", taxon=9606, limit=6)
+    def partner_modules(
+        self,
+        identifier: Identifier,
+        taxon: Taxon = 9606,
+        min_score: Annotated[float, Field(ge=0, le=1)] = 0.6,
+        partners: Annotated[int, Field(ge=5, le=100, description="Partners to include.")] = 30,
+        limit: PageSize = 8,
+    ) -> list[Module]:
+        """Group the target's top STRING partners into modules by how strongly the partners link to each other, leaving the target out. Two or more separate modules suggest the protein works with more than one set of partners. Module 0 holds partners that link to no other partner. Strength is the best score between a module's members and the target. Scores use the five channels of string_partners, without text mining or curated databases."""
+        found = self._resolve(identifier, taxon)
+        if found is None:
+            return []
+        string_id, taxon = found
+        rows = self._request(
+            "network",
+            string_id,
+            taxon,
+            partners,
+            required_score=round(min_score * 1000),
+            add_nodes=partners,
+            network_type="functional",
+        )
+        names, links = {}, {}
+        for score, _, row in associations(rows, min_score):
+            a, b = row["stringId_A"], row["stringId_B"]
+            names[a], names[b] = row["preferredName_A"], row["preferredName_B"]
+            links[frozenset((a, b))] = score
+        # Only proteins that still link to the target without text mining and curated databases.
+        reach = {
+            n: links[frozenset((n, string_id))]
+            for n in names
+            if frozenset((n, string_id)) in links and n != string_id
+        }
+        graph = nx.Graph()
+        graph.add_nodes_from(reach)
+        for pair, weight in links.items():
+            if string_id not in pair and pair <= reach.keys():
+                graph.add_edge(*pair, weight=weight)
+        groups = [set(c) for c in nx.community.greedy_modularity_communities(graph, weight="weight")]
+        rows_out = []
+        for group in groups:
+            inner = graph.subgraph(group)
+            size = len(group)
+            rows_out.append(
+                Module(
+                    module=0,
+                    size=size,
+                    members=[names[n] for n in sorted(group, key=lambda n: -reach[n])][:10],
+                    strength_to_target=max(reach[n] for n in group),
+                    internal_links=inner.number_of_edges(),
+                    density=round(inner.number_of_edges() / (size * (size - 1) / 2), 3)
+                    if size > 1
+                    else 0.0,
+                )
+            )
+        linked = sorted(
+            (m for m in rows_out if m["size"] > 1), key=lambda m: (-m["size"], -m["strength_to_target"])
+        )
+        alone = [m for m in rows_out if m["size"] == 1]
+        for number, module in enumerate(linked, 1):
+            module["module"] = number
+        if alone:
+            linked.append(
+                Module(
+                    module=0,
+                    size=len(alone),
+                    members=[m["members"][0] for m in sorted(alone, key=lambda m: -m["strength_to_target"])][:10],
+                    strength_to_target=max(m["strength_to_target"] for m in alone),
+                    internal_links=0,
+                    density=0.0,
+                )
+            )
+        return linked[:limit]
 
 
 class Interactor(TypedDict):

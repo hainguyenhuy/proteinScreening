@@ -82,6 +82,11 @@ that compartment. Include only the lessons supported by the record.
 
 # HARD RULES
 
+Keep every lesson within what the Explorer can actually do: it selects permitted tools, binds one
+relation per observation from the set the application offers, and records limitations. It does not
+create, split or merge graph nodes, invent a relation outside that set, or call an excluded tool. A
+lesson that asks for an action the Explorer cannot take is not usable.
+
 Do not build, validate for admission or modify the evidence graph. Do not propose or apply a
 current harness edit. Do not revise the final prediction. Do not send feedback into the completed
 task. Do not publish exact protein identifiers, ground-truth answers or private study text in

@@ -35,6 +35,8 @@ python -m tools.molecular_tools sifts_map '{"pdb_id":"4HHB","chain":"A","pdb_res
 | `sequence_properties` | Raw sequence and optional pH | Biopython residue counts and fractions, mass in Da, pI, net charge, hydropathy, aromaticity and instability index. |
 | `aaindex_search` | Optional text, offset and limit | Find local property codes by description or page through the catalog. |
 | `aaindex_get` | AAindex1 code | Property definition, citation and 20 amino acid values. Check the original scale before comparing values. |
+| `interpro_domains` | UniProt accession, offset and limit | Live InterPro domains, families, repeats and sites with member-database signatures and residue ranges, plus stretches of 40 or more residues that no entry covers. Computed from the sequence. GO terms and descriptions are not returned. |
+| `disorder_regions` | UniProt accession, offset and limit | Live MobiDB predictions: disordered regions, linear interaction peptides, low-complexity stretches and AlphaFold low-confidence stretches. Curated, localization and processing fields are not returned. |
 | `aaindex_profile` | Code and sequence | Scores in sequence order, count of missing scores and mean over known values. Missing values stay null. |
 
 Use [UniProtKB](https://www.uniprot.org/uniprotkb) queries such as `gene_exact:HBA1 AND organism_id:9606 AND reviewed:true`. The sequence tools accept the 20 standard one-letter amino acid codes, with whitespace and case ignored. They reject ambiguous residues to preserve sequence positions. Raw sequences should omit FASTA headers. Domain and motif endpoints are 1-based and inclusive. A null endpoint is unknown. Inspect `uncertain` and `isoform` before interpreting a location. An empty annotation list means the record supplied no matching annotation.
@@ -43,6 +45,7 @@ Use [UniProtKB](https://www.uniprot.org/uniprotkb) queries such as `gene_exact:H
 
 | Function | Input | Result and use |
 | --- | --- | --- |
+| `pdb_structures` | UniProt accession, offset and limit | Live SIFTS list of experimental structures that cover the protein, best first, with chains, method, resolution and covered range. An empty list means none is mapped. |
 | `pdb_entry` | PDB ID | Live RCSB methods, resolution where available, polymer composition, assembly IDs and bound components. |
 | `pdb_download` | PDB ID, optional numeric assembly ID | File name and source of the deposited mmCIF or requested biological assembly. |
 | `alphafold_models` | UniProt accession | Live list of predictions with sequence bounds, version, mean pLDDT and links to coordinates, confidence and predicted aligned error where available. |
@@ -51,6 +54,7 @@ Use [UniProtKB](https://www.uniprot.org/uniprotkb) queries such as `gene_exact:H
 | `structure_summary` | File name and optional model index | Counts of modeled amino acids by chain, selected atoms and nonwater hetero groups, including ions and modified residues. |
 | `structure_atoms` | File name, optional model, chain, residue and atom name | Paged three-dimensional coordinates in Å and selected alternate locations. |
 | `residue_neighbors` | File name, chain, residue and optional radius in Å | Nearby residues and ligands ordered by minimum heavy-atom distance. This includes sequential neighbors and omits water. |
+| `pocket_prediction` | File name, offset and limit | Ligand-binding pockets predicted by the local P2Rank program, with residues, probability and center. Uses the AlphaFold profile for `AF-` files. An empty list does not show that the protein lacks a binding site. Install with `python -m tools.molecular_tools.setup_pockets`. |
 | `dssp_assign` | File name and optional chain | First-model secondary structure, solvent-accessible area in Å², relative accessibility and backbone angles in degrees. Undefined angles are null. |
 
 - Pass the returned `file` unchanged to structural tools. Files live in `data/structures`. The download tools and SIFTS use cached files unless `refresh` is true. Metadata queries use the network.

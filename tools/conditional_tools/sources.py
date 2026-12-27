@@ -27,3 +27,6 @@ BGEE_SPECIES = {
     6239: "Caenorhabditis_elegans",
 }
 DEFAULT_STUDIES = ("E-GEOD-60590", "E-GTEX-8", "E-CURD-115", "E-PROT-29", "E-PROT-39")
+
+# Human Protein Atlas table. Only the measurement columns listed in indexes.HPA_COLUMNS are kept.
+HPA = "https://www.proteinatlas.org/download/proteinatlas.tsv.zip"

@@ -53,6 +53,7 @@ Keep `subject` with every exported observation. It contains the target, observed
 | `goa_components` | Filter by `go_id` and/or `evidence`. | Component term, qualifier, negation flag, GO evidence code, supporting references, date, extension and product form. |
 | `paxdb_abundance` | Use exact `organ`, a `study` name substring or `integrated=false`. | Relative abundance in ppm, study ID, organ, instrument, publication, external identifier and mapped accessions. Keep the sample and technique when comparing values. |
 | `bgee_expression` | Match exact `anatomy` and `stage` by name or ID. Optionally filter `sex`, `strain` and `expression`. | Healthy gene expression calls with quality, score and p-value. Omit sex for all rows. The value `"any"` selects aggregate records. |
+| `hpa_localization` | Start with `accession`. Human proteins only. | Subcellular compartments seen by antibody immunofluorescence, with the atlas's reliability grade, then tissues, cell types and cell lines where the gene's RNA is enriched. Localization is measured on the protein. RNA enrichment is indirect. No function annotation is returned. |
 | `atlas_studies` | Search `query` in study title, factors or accession. Filter exact `species`, `kind` and `assay`. | Catalog hits and study IDs. Use `kind="Differential"` for comparisons or `"Baseline"` for levels. |
 | `atlas_design` | Supply the catalog `study`. | Groups, assay counts, test and reference labels and supported filenames. An empty matrix list indicates an unsupported format. |
 | `atlas_differential` | Supply `accession` and `study`. Optionally filter `contrast` or `max_p_value`. | Signed log₂ fold change for test versus reference, reported p-value, matched gene and any probe ID. Zero is preserved. Missing values become null and fail numeric cutoffs. |
@@ -96,7 +97,7 @@ Use Python 3.10+ in the project environment. The current workspace already has l
 .venv/bin/python -m tools.conditional_tools.setup_data
 ```
 
-See [data sources](../../data/README.md) and [the installation manifest](../../data/conditional_manifest.json). The default files and indexes use about 7 GiB. Allow additional space for temporary files. The installer supports `--only goa`, `--only paxdb`, `--only bgee` and `--only atlas`. Use `--refresh` to replace selected source files and rebuild indexes.
+See [data sources](../../data/README.md) and [the installation manifest](../../data/conditional_manifest.json). The default files and indexes use about 7 GiB. Allow additional space for temporary files. The installer supports `--only goa`, `--only paxdb`, `--only bgee`, `--only hpa` and `--only atlas`. Use `--refresh` to replace selected source files and rebuild indexes.
 
 - GOA covers the collection's eight taxa, including a QuickGO cellular component export for fission yeast. To install the [full UniProt GAF](https://ftp.ebi.ac.uk/pub/databases/GO/goa/UNIPROT/goa_uniprot_all.gaf.gz) run `.venv/bin/python -m tools.conditional_tools.setup_data --only goa --global-goa`. This optional download alone is about 29 GB. Allow substantial additional space and time for indexing. When present, `global.sqlite` takes precedence. Refresh that index with the same flag.
 - PaxDb includes human, mouse, rat, fruit fly, worm, Arabidopsis, budding yeast and fission yeast. Budding yeast abundance is at taxon 4932, broader than strain 559292.

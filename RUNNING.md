@@ -7,6 +7,53 @@ The [Explorer harness](harness/explorer/) is a separate, editable input.
 The earlier [run guide](RUNNING_LEGACY.md) and `legacy_*.py` describe the archived
 `experience-1` protocol. The CLI uses the standalone prompts.
 
+## Tools the Explorer can use
+
+The Explorer is offered 32 of the 45 catalog tools. [`EXCLUDED`](screening/harness/toolbox.py)
+lists the thirteen it never sees and cannot call, including from a learned script. They remain
+in the catalog because other tools, the setup scripts and the standalone tests use them.
+[`tools/tool_document.md`](tools/tool_document.md) describes the 32 that remain.
+
+| Dropped tool | Reason |
+| --- | --- |
+| `swissprot_get`, `uniprot_get` | Return the UniProt FUNCTION text, which restates the answer. |
+| `reactome_events`, `reactome_participants` | Pathway and reaction names state what the protein does. Participants need an event ID that only `reactome_events` supplies. |
+| `pdb_entry` | The structure title names the protein or enzyme. `pdb_structures` and `structure_summary` give the method, resolution and ligands without it. |
+| `uniprot_search` | The application resolves the protein before the Explorer starts. |
+| `aaindex_search`, `aaindex_get` | Scale definitions are reference data, not evidence about the target. |
+| `faiss_create`, `faiss_search` | Nothing in the catalog produces the embeddings they need. |
+| `string_resolve` | `string_partners` resolves accessions and symbols itself. |
+| `atlas_studies`, `atlas_design` | Study catalog and design are navigation, not evidence. |
+
+`aaindex_profile`, `atlas_baseline` and `atlas_differential` stay offered. Each needs an ID
+that one of the dropped tools would have found, so the Explorer can only use them if it
+already has that ID.
+
+### Check a tool for leakage
+
+```bash
+python -m tools.leakage_audit --targets 150 --cache runs/leakage_audit.json
+```
+
+The audit runs each offered tool on the benchmark proteins, through the Explorer's own argument
+path. It counts how often the output shares a word with the protein's reference function,
+beyond how often it shares one with another protein's reference. A tool that states a function
+shows a large excess. A measurement or a computed value shows none. Read the matching fields
+before acting, because a compartment name can contain a function word. Run it again after adding
+or changing a tool.
+
+### Install the data for the newer tools
+
+```bash
+python -m tools.molecular_tools.setup_pockets                # P2Rank and its Java runtime
+python -m tools.interactional_tools.setup_data --only bioplex # BioPlex 3.0 network tables
+python -m tools.conditional_tools.setup_data --only hpa       # Human Protein Atlas table
+```
+
+`partner_modules`, `interpro_domains`, `disorder_regions` and `pdb_structures` call public APIs
+and need no setup. `hts_interactions` and `hpa_localization` cover human proteins only, and
+`pocket_prediction` reads a structure file that `alphafold_download` or `pdb_download` saved.
+
 ## Reproduce the evaluation
 
 Use the project root, Python 3.10 or newer and the [local datasets](data/README.md).

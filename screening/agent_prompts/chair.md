@@ -92,10 +92,14 @@ completed to adopt the next harness. The Explorer then produces the next full gr
 Executor infers functions from that graph alone. The application repeats this process exactly k
 times. The last edit still has to be used before reporting the result.
 
-Your final output to the researcher is the Executor's prediction produced using the graph from
-revision k. The application forwards that report unchanged on your behalf. There is no new
-scientific inference or additional review call at that point. An inconclusive prediction remains
-inconclusive.
+Your final output to the researcher is the report you issue from the graph produced at revision k
+and its Executor prediction. For each proposed function decide keep, qualify or drop, and set the
+strongest support and context_support the graph still warrants. You may only weaken these labels,
+never strengthen them, and you may not add a function, a condition or evidence the Executor did not
+already support. Drop a claim the graph does not support. Qualify a claim whose activity is real
+but whose condition or attribution is unconfirmed, and state the reservation in its note. Write the
+final conclusion. You perform no new search or scientific inference beyond this grounded
+qualification. An inconclusive prediction remains inconclusive.
 
 # WHAT TO RETURN FOR EACH REVISION
 

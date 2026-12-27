@@ -15,7 +15,17 @@ from pathlib import Path
 import duckdb
 
 from .._common import DATA, client, download
-from .sources import GENCODE, RELEASES, RNA_FILE, RNA_SHA256, RNA_URL, TRRUST
+from .sources import (
+    BIOPLEX,
+    BIOPLEX_COLUMNS,
+    BIOPLEX_FILES,
+    GENCODE,
+    RELEASES,
+    RNA_FILE,
+    RNA_SHA256,
+    RNA_URL,
+    TRRUST,
+)
 
 ATTR = re.compile(
     r'(?:^|; )(gene_id|gene_type|gene_name|transcript_id|transcript_type|transcript_name) "([^"]+)"'
@@ -139,6 +149,37 @@ def build_rna(source, target):
         return {"interactions": count}
 
 
+def check_bioplex(path):
+    with path.open() as stream:
+        header = stream.readline().rstrip("\n").replace('"', "").split("\t")
+        if header != BIOPLEX_COLUMNS or not stream.readline():
+            raise ValueError(f"Unexpected BioPlex table {path.name}")
+
+
+def build_bioplex(sources, target):
+    """Store each pair in both directions. Isoform suffixes stay on the partner only."""
+    with closing(sqlite3.connect(target)) as db:
+        db.execute(
+            """CREATE TABLE edges(accession TEXT, partner_accession TEXT, symbol TEXT,
+            partner_symbol TEXT, cell_line TEXT, probability REAL)"""
+        )
+        counts = {}
+        for line, path in sources.items():
+            rows = []
+            with path.open() as stream:
+                next(stream)
+                for raw in stream:
+                    _, _, a, b, sa, sb, _, _, p = (v.strip('"') for v in raw.rstrip("\n").split("\t"))
+                    rows.append((a.split("-")[0], b, sa, sb, line, float(p)))
+                    if a.split("-")[0] != b.split("-")[0]:
+                        rows.append((b.split("-")[0], a, sb, sa, line, float(p)))
+            db.executemany("INSERT INTO edges VALUES (?,?,?,?,?,?)", rows)
+            counts[line] = len(rows)
+        db.execute("CREATE INDEX by_accession ON edges(accession, probability DESC)")
+        db.commit()
+    return counts
+
+
 def prepare(folder=DATA, only=None, refresh=False):
     manifest_path = folder / "interaction_manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
@@ -205,10 +246,42 @@ def prepare(folder=DATA, only=None, refresh=False):
             release="4.0",
         )
 
+        if not only or "bioplex" in only:
+            sources = {}
+            for line, name in BIOPLEX_FILES.items():
+                path = folder / "bioplex" / name
+                if refresh or not path.is_file():
+                    print("Downloading", name, flush=True)
+                    download(session, f"{BIOPLEX}/{name}", path, check_bioplex)
+                check_bioplex(path)
+                sources[line] = path
+            index = folder / "bioplex" / "bioplex.sqlite"
+            digests = {n: checksum(p) for n, p in sources.items()}
+            old = manifest.get("bioplex/bioplex.sqlite", {})
+            if refresh or not index.exists() or old.get("sources") != digests:
+                print("Indexing BioPlex", flush=True)
+                with tempfile.TemporaryDirectory(dir=index.parent) as tmp:
+                    staged = Path(tmp) / index.name
+                    counts = build_bioplex(sources, staged)
+                    staged.replace(index)
+            else:
+                counts = old["counts"]
+            manifest["bioplex/bioplex.sqlite"] = {
+                "counts": counts,
+                "release": "3.0",
+                "sources": digests,
+                "urls": {n: f"{BIOPLEX}/{n}" for n in BIOPLEX_FILES.values()},
+            }
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                dest = Path(tmp) / manifest_path.name
+                dest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+                dest.replace(manifest_path)
+            print("bioplex", counts, flush=True)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", nargs="+", choices=["gencode", "rnainter", "trrust"])
+    parser.add_argument("--only", nargs="+", choices=["bioplex", "gencode", "rnainter", "trrust"])
     parser.add_argument("--refresh", action="store_true")
     args = parser.parse_args()
     prepare(only=args.only, refresh=args.refresh)

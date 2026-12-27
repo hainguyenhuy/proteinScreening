@@ -7,6 +7,7 @@ import json
 import sqlite3
 import tempfile
 import time
+import zipfile
 from contextlib import closing
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import requests
 
 from .._common import DATA, client, download
 from .atlas import AtlasTools, catalog, check_matrix
-from .indexes import build_goa, build_index, build_pax, index_bgee
+from .indexes import build_goa, build_hpa, build_index, build_pax, index_bgee
 from .sources import (
     ATLAS,
     BGEE,
@@ -24,6 +25,7 @@ from .sources import (
     DEFAULT_STUDIES,
     GO_ORGANISMS,
     GOA,
+    HPA,
     ONTOLOGY,
     PAX,
     PAX_TAXA,
@@ -224,6 +226,22 @@ class Installer:
                 count = db.execute("SELECT count(*) FROM read_parquet(?)", [str(out)]).fetchone()[0]
             self.files[str(out.relative_to(self.root))] = {"calls": count}
 
+    def hpa(self):
+        def check(path):
+            with zipfile.ZipFile(path) as archive:
+                if not any(n.endswith(".tsv") for n in archive.namelist()):
+                    raise ValueError("Expected a Human Protein Atlas TSV archive")
+
+        path = self.fetch("hpa", "proteinatlas.tsv.zip", HPA, check)
+        dbpath = path.parent / "hpa.sqlite"
+        if stale(dbpath, [path]):
+            build_index(dbpath, build_hpa, path)
+        with closing(sqlite3.connect(dbpath)) as db:
+            self.files["hpa/hpa.sqlite"] = {
+                "rows": db.execute("SELECT count(*) FROM hpa").fetchone()[0],
+                "license": "CC BY-SA 4.0",
+            }
+
     def atlas(self, studies):
         name = "experiments.json"
         path = self.fetch("atlas", name, f"{ATLAS}/{name}", catalog)
@@ -251,7 +269,7 @@ class Installer:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=["goa", "paxdb", "bgee", "atlas"])
+    parser.add_argument("--only", choices=["goa", "paxdb", "bgee", "atlas", "hpa"])
     parser.add_argument(
         "--global-goa",
         action="store_true",
@@ -273,6 +291,7 @@ def main():
             "paxdb": setup.pax,
             "atlas": lambda: setup.atlas(args.study or DEFAULT_STUDIES),
             "bgee": setup.bgee,
+            "hpa": setup.hpa,
         }
         for name, job in jobs.items():
             if not args.only or args.only == name:

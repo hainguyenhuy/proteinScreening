@@ -2,13 +2,16 @@
 
 import gzip
 import json
+import sqlite3
 import zipfile
 
 import pytest
 
 from tools.conditional_tools import ConditionalTools
 from tools.conditional_tools.indexes import (
+    HPA_COLUMNS,
     build_goa,
+    build_hpa,
     build_index,
     build_pax,
     index_bgee,
@@ -79,7 +82,7 @@ def invoke(kit, name, **args):
 
 def test_schemas_and_identity(kit):
     specs = kit.list_tools()
-    assert len(specs) == 8
+    assert len(specs) == 9
     for spec in specs:
         assert spec["input_schema"]["additionalProperties"] is False
         assert spec["output_schema"]["properties"] and spec["example"] and spec["description"]
@@ -273,3 +276,88 @@ def test_atlas_wrong_species_and_unsupported_input(kit, atlas):
     assert response["error"]["code"] == "invalid_data" and "species" in response["error"]["message"]
     assert kit.call("atlas_design", {"study": "../x"})["error"]["code"] == "invalid_input"
     assert kit.call("atlas_design", {"study": "E-TEST-4"})["error"]["code"] == "not_found"
+
+
+# The atlas table also carries function text. None of it may reach the index.
+FUNCTION_COLUMNS = ("Biological process", "Molecular function", "Protein class", "Disease involvement")
+
+
+def install_hpa(root, rows):
+    (root / "hpa").mkdir(exist_ok=True)
+    header = [*HPA_COLUMNS, *FUNCTION_COLUMNS]
+    lines = ["\t".join(header)]
+    for row in rows:
+        values = {**{c: "" for c in header}, **row}
+        lines.append("\t".join(values[c] for c in header))
+    archive = root / "hpa" / "proteinatlas.tsv.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("proteinatlas.tsv", "\n".join(lines) + "\n")
+    build_index(root / "hpa" / "hpa.sqlite", build_hpa, archive)
+
+
+FUS = {
+    "Gene": "FUS",
+    "Uniprot": "P35637",
+    "Subcellular main location": "Nucleoplasm, Cytosol",
+    "Subcellular additional location": "Nuclear speckles",
+    "Reliability (IF)": "Enhanced",
+    "RNA tissue specificity": "Tissue enhanced",
+    "RNA tissue specific nTPM": "testis: 120.5;ovary: 80.0",
+    "RNA single cell type specificity": "Low cell type specificity",
+    "Biological process": "mRNA processing",
+    "Molecular function": "RNA-binding",
+    "Protein class": "Disease variant",
+}
+
+
+def test_hpa_index_keeps_measurements_and_drops_function_columns(tmp_path):
+    install_hpa(tmp_path, [FUS, {**FUS, "Gene": "PRMT1", "Uniprot": "Q99873, A0A000"}])
+    with sqlite3.connect(tmp_path / "hpa" / "hpa.sqlite") as db:
+        columns = [c[1] for c in db.execute("PRAGMA table_info(hpa)")]
+        dump = json.dumps(db.execute("SELECT * FROM hpa").fetchall())
+        accessions = {r[0] for r in db.execute("SELECT accession FROM hpa")}
+    assert columns == list(HPA_COLUMNS.values())
+    assert "mRNA processing" not in dump and "RNA-binding" not in dump and "Disease variant" not in dump
+    assert {"P35637", "Q99873", "A0A000"} <= accessions, "A shared row is indexed once per accession"
+
+
+def test_hpa_localization_separates_protein_measurements_from_rna(kit, tmp_path):
+    install_hpa(tmp_path, [FUS])
+    result = invoke(kit, "hpa_localization")
+    assert result["subject"]["observed_accession"] == AC
+    rows = [(r["evidence"], r["qualifier"], r["scope"], r["label"]) for r in result["rows"]]
+    assert rows[:3] == [
+        ("direct", "localized_in", "main location", "Nucleoplasm"),
+        ("direct", "localized_in", "main location", "Cytosol"),
+        ("direct", "localized_in", "additional location", "Nuclear speckles"),
+    ]
+    assert result["rows"][0]["reliability"] == "Enhanced"
+    rna = {r["label"]: r for r in result["rows"] if r["qualifier"] == "expressed_in"}
+    assert rna["testis"]["value"] == 120.5 and rna["testis"]["unit"] == "nTPM"
+    assert rna["testis"]["evidence"] == "indirect" and rna["testis"]["specificity"] == "Tissue enhanced"
+    assert rna["broadly expressed"]["value"] is None, "A class without a list is reported as such"
+    assert "mRNA processing" not in json.dumps(result)
+
+
+def test_hpa_localization_of_a_related_protein_is_indirect(kit, tmp_path):
+    install_hpa(tmp_path, [FUS, {**FUS, "Gene": "PRMT1", "Uniprot": PARTNER["accession"]}])
+    result = invoke(kit, "hpa_localization", related=PARTNER)
+    assert result["subject"]["observed_accession"] == PARTNER["accession"]
+    assert {r["evidence"] for r in result["rows"]} == {"indirect"}
+    assert result["rows"][0]["basis"].startswith("Related entry.")
+
+
+def test_hpa_localization_covers_human_proteins_only(kit, tmp_path):
+    install_hpa(tmp_path, [FUS])
+    (tmp_path / "uniprot" / "Q00001.json").write_text(
+        json.dumps(entry("Q00001", taxon=10090, organism="Mus musculus"))
+    )
+    reply = kit.call("hpa_localization", {"accession": "Q00001"})
+    assert reply["error"]["code"] == "not_found" and "human" in reply["error"]["message"]
+    assert kit.call("hpa_localization", {"accession": AC, "limit": 1})["result"]["total"] > 1
+    assert invoke(kit, "hpa_localization", limit=1)["rows"][0]["label"] == "Nucleoplasm"
+
+
+def test_hpa_localization_asks_for_the_setup_when_the_index_is_missing(kit):
+    reply = kit.call("hpa_localization", {"accession": AC})
+    assert reply["error"]["code"] == "not_found" and "setup_data" in reply["error"]["message"]

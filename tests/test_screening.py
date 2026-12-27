@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from screening.audit import audit_run
 from screening.graph import Graph
 from screening.harness import TEMPLATE, Toolbox, apply, compile_tree, read_tree
+from screening.harness.toolbox import EXCLUDED
 from screening.identity import load_target
 from screening.llm import Chat, schema_for
 from screening.models import (
@@ -41,15 +42,9 @@ def sample():
 
 
 def fixture_call(name, args):
-    if name == "swissprot_get":
-        return {
-            "ok": False,
-            "tool": name,
-            "error": {"message": "intentionally absent from fixture"},
-        }
     rows = {
         "sequence_properties": {"length": len(args.get("sequence", ""))},
-        "reactome_events": {"events": [{"stable_id": "example", "name": "annotated pathway"}]},
+        "string_partners": [{"partner_symbol": "partner", "score": 0.9}],
         "goa_components": {
             "rows": [{"label": "nucleus", "evidence": "direct", "references": ["PMID:12"]}]
         },
@@ -104,7 +99,7 @@ class FixtureChat:
                 "goal": "obtain evidence",
                 "skills": ["context-match"],
                 "molecular": {"tool": "sequence_properties", "args": {}},
-                "relational": {"tool": "reactome_events", "args": {}},
+                "relational": {"tool": "string_partners", "args": {}},
                 "conditional": {"tool": "goa_components", "args": {}},
                 "calls": [{"tool": "joint", "args": {}}] if log.round == 2 else [],
                 "new_script": "joint=rnainter_interactions(limit=2)+uniprot_conditions",
@@ -309,7 +304,7 @@ def test_conditions_polarity_dedup_and_chair_veto():
 def test_catalog_runtime_and_safe_edits():
     with AllTools() as kit:
         tb = Toolbox(kit, sample())
-        assert set(tb.schemas) == {t["name"] for t in kit.list_tools()}
+        assert set(tb.schemas) == {t["name"] for t in kit.list_tools()} - EXCLUDED
         assert (
             tb.arguments(Call(tool="sequence_properties", args={"sequence": "fake"}), [])[
                 "sequence"
@@ -321,24 +316,96 @@ def test_catalog_runtime_and_safe_edits():
         )
         assert args == {"limit": 2, "accession": "P00001", "evidence": "direct"}
         for script in (
-            "bad=external+swissprot_get",
-            "bad=pdb_entry+swissprot_get",
-            "swissprot_get=reactome_events+sequence_properties",
+            "bad=external+sequence_properties",
+            "bad=pdb_download+sequence_properties",
+            "string_partners=sequence_properties+goa_components",
         ):
             with pytest.raises(ValueError):
                 apply(SOURCE, Edit(component="scripts", value=script), tb.schemas)
-        with pytest.raises(ValueError):
-            tb.arguments(Call(tool="faiss_create", args={"overwrite": True}), [])
-        with pytest.raises(ValueError, match="required reactome_events argument accession"):
+        for forced in ({"overwrite": True}, {"refresh": True}):
+            with pytest.raises(ValueError, match="overwrites"):
+                tb.arguments(Call(tool="uniprot_conditions", args=forced), [])
+        with pytest.raises(ValueError, match="required hts_interactions argument accession"):
             apply(
                 SOURCE,
                 Edit(
                     component="prompt",
-                    value="Use species instead of accession for reactome_events.",
+                    value="Use species instead of accession for hts_interactions.",
                 ),
                 tb.schemas,
             )
         assert SOURCE == read_tree(TEMPLATE)
+
+
+GREEN = {
+    "molecular": {"interpro_domains", "disorder_regions", "pdb_structures", "pocket_prediction"},
+    "relational": {"partner_modules", "hts_interactions"},
+    "conditional": {"hpa_localization"},
+}
+# Measured by tools/leakage_audit.py: their output restates the protein's function.
+STATES_A_FUNCTION = {"swissprot_get", "uniprot_get", "reactome_events", "reactome_participants", "pdb_entry"}
+
+
+def test_explorer_offers_the_green_tools_and_none_that_state_a_function():
+    with AllTools() as kit:
+        tb = Toolbox(kit, sample())
+        for layer, names in GREEN.items():
+            assert names <= {n for n in tb.schemas if tb.layers[n] == layer}
+        assert STATES_A_FUNCTION <= EXCLUDED
+        assert not STATES_A_FUNCTION & set(tb.schemas)
+
+
+def test_new_tools_carry_an_honest_basis_into_the_evidence_records():
+    from screening.evidence import records as evidence_records
+
+    graph = Graph(sample())
+    rows = {
+        "interpro_domains": ("molecular", {"kind": "domain", "start": 4, "end": 152}),
+        "disorder_regions": ("molecular", {"kind": "disordered", "start": 1, "end": 5}),
+        "pocket_prediction": ("molecular", {"rank": 1, "probability": 0.8}),
+        "partner_modules": ("relational", {"module": 1, "members": ["A", "B"]}),
+        "hts_interactions": ("relational", {"partner_symbol": "A", "cell_line": "HEK293T"}),
+    }
+    for tool, (layer, row) in rows.items():
+        graph.ingest(tool, layer, {}, [row], 1)
+    assert [e["basis"] for e in evidence_records(graph)["edges"]] == [
+        "computed from sequence",
+        "predicted from sequence",
+        "predicted from structure",
+        "computed from association scores",
+        "affinity purification screen",
+    ]
+
+
+def test_excluded_tools_are_neither_offered_nor_runnable(tmp_path):
+    from screening.llm import Trace
+
+    with AllTools() as kit:
+        registered = {t["name"] for t in kit.list_tools()}
+        assert EXCLUDED <= registered, "A name here no longer exists in the catalog"
+        tb = Toolbox(kit, sample())
+        layers = ("molecular", "relational", "conditional")
+        harness = {"scripts": {}, "plugins": []}
+        menu, choices = tb.menu(harness, None), tb.choices(harness, None)
+        offered = {label.split("(")[0] for layer in layers for label in menu[layer]}
+        assert not offered & EXCLUDED
+        assert not set(choices["tools"]) & EXCLUDED
+        for layer in layers:
+            assert not set(choices[layer]) & EXCLUDED
+        # Each layer still has the tools the first batch must choose from.
+        assert {"sequence_properties", "string_partners", "uniprot_conditions"} <= offered
+        # A script that names a dropped tool is refused when the harness is compiled.
+        for name in sorted(EXCLUDED):
+            with pytest.raises(ValueError):
+                apply(SOURCE, Edit(component="scripts", value=f"bad={name}"), tb.schemas)
+        # A direct call fails before it reaches the registry.
+        reached = []
+        kit.call = lambda name, args: reached.append(name) or {"ok": True, "result": {}}
+        log = Trace(tmp_path / "events")
+        call = Call(tool="uniprot_get", args={})
+        assert tb.invoke(call, harness, Graph(sample()), log, "plan") == []
+        assert not reached
+        assert tb.actions[-1]["error"]["message"] == "Unknown tool"
 
 
 def test_collection_separation_and_fasta(tmp_path):
@@ -422,7 +489,7 @@ def test_no_hidden_calls_on_repeated_plan(tmp_path):
         new_script="",
         calls=[],
         molecular=Call(tool="sequence_properties", args={}),
-        relational=Call(tool="reactome_events", args={}),
+        relational=Call(tool="string_partners", args={}),
         conditional=Call(tool="goa_components", args={}),
     )
     with AllTools() as registry:
@@ -585,31 +652,31 @@ def test_learned_tool_can_consume_a_prior_step_and_stop_if_missing(tmp_path):
 
         def call(name, args):
             invoked.append((name, args))
-            if name == "reactome_events":
-                return fixture_call(name, args)
-            return {"ok": True, "result": {"participants": []}}
+            if name == "pdb_structures":
+                return {"ok": True, "result": [{"pdb_id": "1ABC", "chains": ["A"]}]}
+            return {"ok": True, "result": {"files": []}}
 
         kit.call = call
         harness = apply(
             SOURCE,
             Edit(
                 component="scripts",
-                value='follow=reactome_events+reactome_participants(event_id="$prev.stable_id")',
+                value='follow=pdb_structures+pdb_download(pdb_id="$prev.pdb_id")',
             ),
             toolbox.schemas,
         )
         batch = Batch(goal="trace pathway", calls=[Call(tool="follow", args={})], new_script="")
         compiled = compile_tree(harness, toolbox.schemas)
         toolbox.run(batch, compiled, graph, trace)
-        assert invoked[1][1]["event_id"] == "example"
+        assert invoked[1][1]["pdb_id"] == "1ABC"
         step = compiled["scripts"]["follow"][1]
-        assert step["args"]["event_id"] == "$prev.stable_id"
+        assert step["args"]["pdb_id"] == "$prev.pdb_id"
         empty = apply(
             harness,
             Edit(
                 component="scripts",
                 operation="replace",
-                value='follow=reactome_events+reactome_participants(event_id="$prev.absent")',
+                value='follow=pdb_structures+pdb_download(pdb_id="$prev.absent")',
             ),
             toolbox.schemas,
         )
@@ -632,8 +699,8 @@ def test_plan_schema_matches_catalog_arguments():
         assert set(choices) == set(toolbox.schemas) | {"context_check"}
         assert "sequence" not in choices["sequence_properties"]["properties"]
         assert not choices["sequence_properties"]["required"]
-        assert choices["reactome_events"]["properties"]["kind"]["enum"] == ["pathways", "reactions"]
-        assert "pdb_id" in choices["pdb_entry"]["required"]
+        assert choices["string_partners"]["properties"]["network"]["enum"] == ["functional", "physical"]
+        assert "pdb_id" in choices["pdb_download"]["required"]
         assert "goa_components" in mapping(schema["properties"]["conditional"])
         assert "goa_components" not in mapping(schema["properties"]["relational"])
 

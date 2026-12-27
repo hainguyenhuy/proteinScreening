@@ -5,7 +5,7 @@ import json
 from tools.catalog import AllTools
 
 from .cohort import read
-from .contracts import validate_prediction
+from .contracts import apply_final_report, validate_prediction
 from .evidence import shared_records
 from .harness import read_tree
 from .harness.keyed import collections, render, revise
@@ -31,17 +31,14 @@ def check_task(path, catalog):
     target = Target.model_validate(read(path / "target.json"))
     status = read(path / "complete.json")
     check(status["passes"] == len(history) == status["revisions"] + 1, "pass count")
-    check(frozen == history[-1]["prediction"], "changed final prediction")
     requests = {}
     responses = {}
     released = False
     frozen_at = None
     for i, event in enumerate(events):
         name, role = event["event"], event.get("role")
-        if name == "report_frozen":
-            check(
-                frozen_at is None and event["prediction"] == frozen, "freeze boundary"
-            )
+        if name == "report_final":
+            check(frozen_at is None and event["report"] == frozen, "freeze boundary")
             frozen_at = i
         if name == "feedback_released":
             check(frozen_at is not None and not released, "early or repeated release")
@@ -140,8 +137,24 @@ def check_task(path, catalog):
             )
         if i == len(history):
             check(
-                all((i, role) not in requests for role in ("agent", "bio", "chair")),
+                all((i, role) not in requests for role in ("agent", "bio")),
                 "review after last pass",
+            )
+            # The final pass is the Chair's report, not a harness review.
+            check((i, "chair") in requests, "missing final Chair report")
+            final_input = {
+                "graph": rec["graph"],
+                "prediction": rec["prediction"],
+                "experience": prior,
+            }
+            check(
+                all(c == final_input for c in requests[i, "chair"]),
+                "Chair final input",
+            )
+            decision = json.loads(responses[i, "chair"])
+            check(
+                frozen == apply_final_report(rec["prediction"], decision),
+                "changed final report",
             )
             continue
         check(read(directory / EXPERIENCE_FILE) == prior, "review snapshot changed")

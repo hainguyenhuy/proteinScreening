@@ -71,14 +71,17 @@ def graph(records):
 
 
 def alternatives(edge):
-    if edge["relation"] in ("associated_with", "participates_in"):
+    # A relation is chosen within the observation's own layer. A context can now attach to any
+    # layer, so it no longer decides the vocabulary; the layer does.
+    layer = edge.get("layer")
+    if layer == "relational" or edge["relation"] in ("associated_with", "participates_in"):
         return [
             "functional_association",
             "co_membership",
             "physical_association",
             "reported_interaction",
         ]
-    if edge["context_id"]:
+    if layer == "conditional":
         return ["localized_in", "expressed_in", "reported_condition"]
     return ["annotated_feature", "sequence_property", "structural_feature"]
 
@@ -123,6 +126,64 @@ def validate_prediction(output):
         pair_ids = set(pair["function_ids"])
         if len(pair_ids) != 2 or not pair_ids.issubset(names):
             raise ValueError("Pair must cite two distinct returned function IDs")
+
+
+# The Chair may only move a label toward the weaker end of these orders, never the stronger.
+SUPPORT_RANK = ("direct", "indirect", "tentative")
+CONTEXT_RANK = ("observed", "compatible", "proposed", "unknown")
+
+
+def final_report(prediction):
+    """The Chair's final word on the Executor's prediction. It can keep, qualify or drop each
+    proposed function and weaken its support, but it cannot add a function or evidence the
+    Executor did not already support. This is the schema analogue of legacy graph.grounded."""
+    fids = [f["id"] for f in prediction["functions"]]
+    verdict = keyed(
+        {
+            "disposition": one(["keep", "qualify", "drop"]),
+            "support": one(SUPPORT_RANK),
+            "context_support": one(CONTEXT_RANK),
+            "note": string(160),
+        }
+    )
+    return keyed(
+        {
+            "assessment": string(240),
+            "functions": keyed({fid: verdict for fid in fids}) if fids else literal({}),
+            "conclusion": string(240),
+        }
+    )
+
+
+def apply_final_report(prediction, decision):
+    """Build the reported answer. A disposition can drop a claim or weaken its labels; it can
+    never strengthen one, so the Chair cannot manufacture support the Executor lacked."""
+    functions, kept = [], set()
+    for row in prediction["functions"]:
+        verdict = (decision["functions"] or {}).get(row["id"])
+        if verdict and verdict["disposition"] == "drop":
+            continue
+        reported = dict(row)
+        if verdict:
+            if SUPPORT_RANK.index(verdict["support"]) >= SUPPORT_RANK.index(row["support"]):
+                reported["support"] = verdict["support"]
+            if CONTEXT_RANK.index(verdict["context_support"]) >= CONTEXT_RANK.index(
+                row["context_support"]
+            ):
+                reported["context_support"] = verdict["context_support"]
+            reported["chair"] = {
+                "disposition": verdict["disposition"],
+                "note": verdict["note"],
+            }
+        kept.add(row["id"])
+        functions.append(reported)
+    pairs = [p for p in prediction["pairs"] if set(p["function_ids"]) <= kept]
+    return {
+        "functions": functions,
+        "pairs": pairs,
+        "conclusion": decision["conclusion"],
+        "chair_assessment": decision["assessment"],
+    }
 
 
 def evidence(context):

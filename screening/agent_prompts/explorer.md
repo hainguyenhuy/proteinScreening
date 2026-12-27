@@ -20,9 +20,8 @@ tools lists the permitted molecular, relational and conditional sources or opera
 results they actually supply. If none are available, work with the input and any existing
 observations.
 previous_graph contains your earlier representation of this same protein, or is empty on the first
-pass.
-experience contains any relevant methods learned from earlier proteins. Use them only to organize
-this graph. They supply no facts about this protein.
+pass. You never receive lessons from earlier proteins; only your harness carries forward what prior
+review approved.
 
 # HOW TO DESIGN THE GRAPH
 

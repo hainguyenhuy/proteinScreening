@@ -8,7 +8,7 @@ Overall idea: Throughout the process, the agent will update its harness overtime
 - Memory:	Stores knowledge and facts that support reasoning.	
 - Tool Guidance:	Instructs the agent when and how to use available tools.
 - Skills:	Reusable instructions for performing specialized tasks.
-- Scripts:	Executable code that automates specific operations.	A Python function that calculates net revenue.
+- Scripts:	Executable code that automates specific operations.
 - Plugins:	Runtime mechanisms that automatically monitor, modify, or enforce agent behavior.
 
 ALL the component in Harness could be updated if needed. In this version, only the Explorer Agent's harness will be updated. 

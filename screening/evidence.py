@@ -5,6 +5,36 @@ from copy import deepcopy
 
 from .storage import compact
 
+# Fields that locate an observation in a biological setting. A setting shared by observations in
+# different layers is what lets the reader test whether an activity and its condition co-occur.
+CONDITION_FIELDS = (
+    "cell_type",
+    "cell_line",
+    "tissue",
+    "organ",
+    "anatomy",
+    "compartment",
+    "location",
+    "stage",
+    "disease",
+)
+
+
+def conditions_of(fact, layer):
+    """The reported setting of one observation, as a {field: value} map usable as a context."""
+    found = {}
+    for key in CONDITION_FIELDS:
+        value = fact.get(key)
+        if isinstance(value, str) and value.strip():
+            found[key] = value.strip()
+    if layer == "conditional":
+        # A conditional tool's primary value is itself the setting (a compartment, cell or tissue).
+        value = fact.get("label") or fact.get("value") or fact.get("anatomy")
+        field = fact.get("field") or fact.get("qualifier") or "setting"
+        if isinstance(value, str) and value.strip() and value.strip() not in found.values():
+            found.setdefault(field, value.strip())
+    return found
+
 
 def records(graph):
     result = {
@@ -24,6 +54,8 @@ def records(graph):
         "edges": [],
     }
     seen = {"target"}
+    context_ids = {}
+    cond_nodes = {}
     for eid, edge in graph.edges.items():
         fact = graph.nodes[eid]["fact"]
         tool, layer, subject = edge["relation"], edge["layer"], edge["from"]
@@ -38,10 +70,7 @@ def records(graph):
                 }
             )
         node, source = "N" + eid[1:], "S" + eid[1:]
-        context = None
         if layer == "conditional":
-            context = "C" + eid[1:]
-            result["contexts"].append({"id": context, "node_ids": [node]})
             relation = (
                 fact.get("qualifier") or fact.get("field") or "reported_condition"
             )
@@ -54,6 +83,27 @@ def records(graph):
         result["nodes"].append(
             {"id": node, "layer": layer, "kind": tool, "value": fact}
         )
+        # A reported setting becomes a context shared across every layer and observation, so the
+        # reader can tell which observations share a cell type or compartment and which differ.
+        # This is what makes the graph multi-evidence rather than a star of target rows.
+        context = None
+        setting = conditions_of(fact, layer)
+        if setting:
+            signature = tuple(sorted(setting.items()))
+            if signature not in context_ids:
+                members = []
+                for field, value in setting.items():
+                    condition = f"cond:{field}:{value}"
+                    cond_nodes.setdefault(
+                        condition,
+                        {"id": condition, "layer": "conditional", "kind": field, "value": value},
+                    )
+                    members.append(condition)
+                context_ids[signature] = f"C{len(context_ids) + 1}"
+                result["contexts"].append(
+                    {"id": context_ids[signature], "node_ids": members}
+                )
+            context = context_ids[signature]
         origin = sorted(
             set(re.findall(r"(?:PubMed|PMID):\s*(\d+)", compact(fact), re.IGNORECASE))
         )
@@ -88,6 +138,11 @@ def records(graph):
                 "swissprot_get": "curated annotation",
                 "string_partners": "association score",
                 "alphafold_models": "predicted structure",
+                "interpro_domains": "computed from sequence",
+                "disorder_regions": "predicted from sequence",
+                "pocket_prediction": "predicted from structure",
+                "partner_modules": "computed from association scores",
+                "hts_interactions": "affinity purification screen",
             }.get(tool, "database record")
         )
         if fact.get("negated") or fact.get("negative"):
@@ -103,8 +158,10 @@ def records(graph):
                 "context_id": context,
                 "source_id": source,
                 "basis": basis,
+                "layer": layer,
             }
         )
+    result["nodes"].extend(cond_nodes.values())
     return result
 
 

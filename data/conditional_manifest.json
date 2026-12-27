@@ -153,6 +153,15 @@
     "sha256": "16ee8094afad45106ac16a3a0c9564c9bef0000ab25286088e2dea397f43c3db",
     "url": "https://ftp.ebi.ac.uk/pub/databases/GO/goa/YEAST/goa_yeast.gaf.gz"
   },
+  "hpa/hpa.sqlite": {
+    "license": "CC BY-SA 4.0",
+    "rows": 19357
+  },
+  "hpa/proteinatlas.tsv.zip": {
+    "bytes": 7225618,
+    "sha256": "10a737f01ee0bf87bed25a7aefa50d979ea450b4ba87275e0231621783eea064",
+    "url": "https://www.proteinatlas.org/download/proteinatlas.tsv.zip"
+  },
   "paxdb/10090.zip": {
     "bytes": 11890992,
     "sha256": "7b5defdcd9362cd0969a1db4f4e032b45a7df03f7c3ea73dc4faea874f2d4e57",

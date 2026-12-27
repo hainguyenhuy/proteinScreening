@@ -167,6 +167,7 @@ def update_experience(previous, changes, target, feedback, reference):
     """Expand inherited entries and screen updates for task-specific text."""
     entries = {e["id"]: e for e in previous["entries"]}
     seen = set()
+    changed = False
     protected = [f["description"] for f in feedback["functions"]]
     protected += [s.get("abstractText") or "" for s in feedback["studies"]["papers"]]
 
@@ -198,14 +199,21 @@ def update_experience(previous, changes, target, feedback, reference):
             raise ValueError("Keep the previous lesson domain or use a new ID")
         if not old and entry["status"] != "active":
             raise ValueError("Only an existing lesson can be retired")
+        # Re-affirming an unchanged lesson adds a supporting reference but is not a new version.
+        # Only a substantive edit advances the version, so confidence tracks lessons, not tasks.
+        def core(e):
+            return {k: v for k, v in e.items() if k != "evidence_refs"}
+
+        if old is None or core(old) != core(entry):
+            changed = True
         refs = old["evidence_refs"] if old else []
         entries[key] = {
             **entry,
-            "evidence_refs": list(dict.fromkeys([*refs, reference])),
+            "evidence_refs": list(dict.fromkeys([*refs, reference]))[-8:],
         }
     result = list(entries.values())
     return {
-        "version": previous["version"] + int(result != previous["entries"]),
+        "version": previous["version"] + int(changed),
         "entries": result,
     }
 
@@ -250,6 +258,16 @@ def reflect(chat, target, history, report, prior, feedback, reference, log):
         1500,
     )
     return publish_experience(prior, changes, target, feedback, reference, log)
+
+
+def finalize(chat, graph, prediction, prior, log):
+    """Loop 1 ends with the Chair, not the Executor. The Chair issues the final report from the
+    last graph: it keeps, qualifies or drops each proposed function and weakens overstated
+    support, but adds nothing the Executor did not already support (README: the Chair reports)."""
+    schema = contracts.final_report(prediction)
+    context = {"graph": graph, "prediction": prediction, "experience": prior}
+    decision = chat.structured("chair", "FinalReport", context, schema, log, 1200)
+    return contracts.apply_final_report(prediction, decision)
 
 
 def investigate(
@@ -300,8 +318,9 @@ def investigate(
             h = review(chat, current, history, prior, box, workspace, log, rounds)
         history.append(current)
         save(directory / "investigation.json", history)
-    save(directory / "report.json", prediction)
-    log("report_frozen", prediction=prediction)
+    report = finalize(chat, previous, prediction, prior, log)
+    save(directory / "report.json", report)
+    log("report_final", report=report)
     if feedback:
         released = feedback()
         save(directory / "feedback.json", released)
@@ -310,7 +329,7 @@ def investigate(
             chat,
             target,
             history,
-            prediction,
+            report,
             prior,
             released,
             reference or directory.name,
@@ -323,4 +342,4 @@ def investigate(
         directory / "complete.json",
         {"passes": len(history), "revisions": rounds, "feedback": bool(feedback)},
     )
-    return prediction
+    return report

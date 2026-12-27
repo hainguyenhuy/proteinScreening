@@ -1,6 +1,7 @@
 """Protein associations, reported interactions, genomic evidence and pathways."""
 
 from .._registry import ToolRegistry
+from .bioplex import BioPlexTools
 from .datasets import GencodeTools, RnaInterTools, TrrustTools
 from .encode import EncodeTools
 from .networks import IntActTools, ReactomeTools, StringTools
@@ -17,6 +18,7 @@ class InteractionalTools(ToolRegistry):
         TrrustTools,
         RnaInterTools,
         GencodeTools,
+        BioPlexTools,
     )
 
 

@@ -177,3 +177,44 @@ def build_pax(db, paths, links):
     """)
     if not db.execute("SELECT 1 FROM measures JOIN mappings USING(external) LIMIT 1").fetchone():
         raise ValueError("PaxDb cross-references did not match any records")
+
+
+# The table also carries Protein class, Biological process, Molecular function and Disease
+# involvement. Those restate what a protein does, so they are never copied into the index.
+HPA_COLUMNS = {
+    "Uniprot": "accession",
+    "Gene": "gene",
+    "Subcellular main location": "main",
+    "Subcellular additional location": "additional",
+    "Reliability (IF)": "reliability",
+    "RNA tissue specificity": "tissue_class",
+    "RNA tissue specific nTPM": "tissue_values",
+    "RNA single cell type specificity": "cell_class",
+    "RNA single cell type specific nCPM": "cell_values",
+    "RNA cell line specificity": "line_class",
+    "RNA cell line specific nTPM": "line_values",
+}
+
+
+def build_hpa(db, path):
+    import csv
+
+    names = list(HPA_COLUMNS.values())
+    db.execute(f"CREATE TABLE hpa({', '.join(n + ' TEXT' for n in names)})")
+    with zipfile.ZipFile(path) as archive:
+        (member,) = [n for n in archive.namelist() if n.endswith(".tsv")]
+        with archive.open(member) as raw:
+            reader = csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8"), delimiter="\t")
+            missing = set(HPA_COLUMNS) - set(reader.fieldnames or [])
+            if missing:
+                raise ValueError(f"HPA table lacks columns {sorted(missing)}")
+            rows = (
+                tuple(row[c] if c != "Uniprot" else acc for c in HPA_COLUMNS)
+                for row in reader
+                for acc in row["Uniprot"].replace(" ", "").split(",")
+                if acc
+            )
+            db.executemany(f"INSERT INTO hpa VALUES ({','.join('?' * len(names))})", rows)
+    if not db.execute("SELECT count(*) FROM hpa").fetchone()[0]:
+        raise ValueError("Empty HPA table")
+    db.execute("CREATE INDEX hpa_accession ON hpa(accession)")
