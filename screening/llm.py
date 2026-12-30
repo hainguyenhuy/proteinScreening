@@ -4,7 +4,6 @@ import json
 import os
 from datetime import datetime, timezone
 from threading import Lock
-from pathlib import Path
 
 import requests
 from dotenv import dotenv_values
@@ -12,7 +11,7 @@ from pydantic import ValidationError
 
 from .harness.tree import ALWAYS, NAMED
 from .models import COMPONENTS, LAYERS
-from .storage import compact
+from .storage import ENV_FILE, compact
 
 
 class Trace:
@@ -182,9 +181,6 @@ def constrain(field, values):
         field["maxItems"] = 0
 
 
-ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
-
-
 class Chat:
     def __init__(self, mode=None):
         config = {**dotenv_values(ENV_FILE), **os.environ}
@@ -194,17 +190,17 @@ class Chat:
         self.http.trust_env = False
         self.endpoints = {
             "granite": (
-                os.getenv("GRANITE_URL", "http://127.0.0.1:18080/v1"),
-                os.getenv("GRANITE_MODEL", "local-llm"),
+                config.get("GRANITE_URL", "http://127.0.0.1:18080/v1"),
+                config.get("GRANITE_MODEL", "local-llm"),
             ),
             "qwen": (
-                os.getenv("QWEN_URL", "http://127.0.0.1:18081/v1"),
-                os.getenv("QWEN_MODEL", "qwen3-32b"),
+                config.get("QWEN_URL", "http://127.0.0.1:18081/v1"),
+                config.get("QWEN_MODEL", "qwen3-32b"),
             ),
         }
         self.windows = {
-            "granite": int(os.getenv("GRANITE_CONTEXT", "4096")),
-            "qwen": int(os.getenv("QWEN_CONTEXT", "8192")),
+            "granite": int(config.get("GRANITE_CONTEXT", "4096")),
+            "qwen": int(config.get("QWEN_CONTEXT", "8192")),
         }
 
         if self.mode == "ollama":

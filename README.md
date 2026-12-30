@@ -4,7 +4,7 @@ The active pipeline follows the **new structure** page of [the design](rsi-prote
 
 ## Prepare the data
 
-Use Python 3.10 or newer and install `requirements.txt`. Set `MONGODB_URI` in the shell using the replica set credentials. Reads come from `protein_function_discovery.moonprot` and `proteins`. Writes are limited to `knowledge_graph` and `protein_documents`. The following commands do not contact an LLM.
+Use Python 3.10 or newer and install `requirements.txt`. Set `MONGODB_URI` in the project `.env` or the shell. For a URI with a username and no password, put the raw password in `MONGODB_PASSWORD` or leave it blank for a hidden prompt. A full URI with an embedded password also works. A shell-supplied URI uses only shell credentials. Keep `.env` private and use `.env.example` as the template. Reads come from `protein_function_discovery.moonprot` and `proteins`. Writes are limited to `knowledge_graph` and `protein_documents`. The following commands do not contact an LLM.
 
 ```bash
 python -m screening.proteinkg

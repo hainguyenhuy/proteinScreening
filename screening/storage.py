@@ -6,10 +6,14 @@ import os
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 
+from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
+
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
 def compact(value):
@@ -25,10 +29,25 @@ def save(path: Path, value):
 
 @contextmanager
 def database():
-    uri = os.getenv("MONGODB_URI") or getpass.getpass("MongoDB URI: ")
+    # Do not forward a local password to an unrelated shell-supplied host.
+    config = dotenv_values(ENV_FILE, interpolate=False)
+    uri = os.environ.get("MONGODB_URI", config.get("MONGODB_URI"))
+    password = os.getenv("MONGODB_PASSWORD")
+    if password is None and "MONGODB_URI" not in os.environ and uri:
+        password = config.get("MONGODB_PASSWORD")
+    uri = uri or getpass.getpass("MongoDB URI: ")
     try:
+        address = urlsplit(uri)
+        auth = {}
+        if (
+            address.username
+            and address.password is None
+            and "authmechanism=" not in address.query.lower()
+        ):
+            auth["password"] = password or getpass.getpass("MongoDB password: ")
         client = MongoClient(
             uri,
+            **auth,
             appname="proteinScreening",
             serverSelectionTimeoutMS=12000,
             connectTimeoutMS=8000,
