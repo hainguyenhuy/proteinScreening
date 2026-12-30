@@ -21,7 +21,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 from zipfile import ZipFile
 
-ROOT = Path("data/kg25")
+ROOT = Path(__file__).resolve().parents[1] / "data" / "kg25"
 ARCHIVE = "ProteinKG25.zip"
 INDEX = ROOT / "index.sqlite"
 FILE_ID = "1iTC2-zbvYZCDhWM_wxRufCvV6vvPk8HR"

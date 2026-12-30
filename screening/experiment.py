@@ -42,7 +42,7 @@ def configure(root, manifest, chat, rounds, steps):
 def run(dataset, root, rounds, steps=3, model=None, *, proteins=None):
     if not INDEX.is_file():
         raise FileNotFoundError(
-            "Build the local index first with python -m screening.proteinkg"
+            f"Missing {INDEX}. Build it with python -m screening.proteinkg"
         )
     if (dataset is None) == (proteins is None):
         raise ValueError("Choose either a dataset or --proteins")
