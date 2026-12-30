@@ -1,11 +1,13 @@
-"""OpenAI-compatible llama.cpp chat endpoints with auditable structured responses."""
+"""Ollama and OpenAI-compatible chat endpoints with auditable structured responses."""
 
 import json
 import os
 from datetime import datetime, timezone
 from threading import Lock
+from pathlib import Path
 
 import requests
+from dotenv import dotenv_values
 from pydantic import ValidationError
 
 from .harness.tree import ALWAYS, NAMED
@@ -180,9 +182,14 @@ def constrain(field, values):
         field["maxItems"] = 0
 
 
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
 class Chat:
-    def __init__(self, mode="mixed"):
-        self.mode = mode
+    def __init__(self, mode=None):
+        config = {**dotenv_values(ENV_FILE), **os.environ}
+        tag = (config.get("OLLAMA_MODEL") or "").strip()
+        self.mode = mode or ("ollama" if tag else "granite")
         self.http = requests.Session()
         self.http.trust_env = False
         self.endpoints = {
@@ -200,11 +207,55 @@ class Chat:
             "qwen": int(os.getenv("QWEN_CONTEXT", "8192")),
         }
 
+        if self.mode == "ollama":
+            if not tag:
+                raise ValueError("Set OLLAMA_MODEL in .env to an installed model tag")
+            host = config.get("OLLAMA_HOST") or "http://127.0.0.1:11434"
+            if "://" not in host:
+                host = "http://" + host
+            self.endpoints["ollama"] = (host.rstrip("/"), tag)
+            self.windows["ollama"] = int(config.get("OLLAMA_CONTEXT") or 131072)
+
+    def _post(self, backend, url, json, timeout):
+        if backend != "ollama":
+            return self.http.post(url, json=json, timeout=timeout)
+        payload = {
+            "model": json["model"],
+            "messages": json["messages"],
+            "stream": False,
+            "think": False,
+            "format": json["response_format"]["json_schema"]["schema"],
+            "options": {
+                "num_ctx": self.windows[backend],
+                "num_predict": json["max_tokens"],
+                "temperature": json["temperature"],
+                "seed": json["seed"],
+            },
+        }
+        host = self.endpoints[backend][0]
+        try:
+            return self.http.post(host + "/api/chat", json=payload, timeout=timeout)
+        except requests.ConnectionError as exc:
+            raise RuntimeError(f"Cannot connect to Ollama at {host}. Start ollama serve or set OLLAMA_HOST.") from exc
+
+    @staticmethod
+    def _result(backend, response):
+        data = response.json()
+        if backend != "ollama":
+            return data
+        if data.get("error") or not data.get("message"):
+            raise RuntimeError(data.get("error") or "Ollama returned no message")
+        return {
+            "model": data.get("model"),
+            "choices": [{"message": data["message"], "finish_reason": data.get("done_reason")}],
+            "usage": {"prompt_tokens": data.get("prompt_eval_count"), "completion_tokens": data.get("eval_count")},
+        }
+
     def backend(self, role):
         if self.mode == "mixed":
             return (
                 "qwen"
-                if role in ("executor", "bio", "reflector", "chair")
+                if role in ("executor", "bio", "reflector", "chair", "constructor", "bio_rsi", "reflector_rsi", "chair_rsi")
                 else "granite"
             )
         return self.mode
@@ -215,6 +266,9 @@ class Chat:
         content = mission + compact(context)
         if len(content.encode()) <= available:
             return True
+        if key == "ollama":
+            # Ollama has no llama.cpp /tokenize endpoint. Reserve room for JSON-heavy input.
+            return len(content.encode()) <= 2 * available
         url = self.endpoints[key][0].rstrip("/").removesuffix("/v1")
         try:
             response = self.http.post(
@@ -254,7 +308,8 @@ class Chat:
                 schema=schema,
                 max_tokens=budget,
             )
-            response = self.http.post(
+            response = self._post(
+                key,
                 url.rstrip("/") + "/chat/completions",
                 json={
                     "model": model,
@@ -280,7 +335,7 @@ class Chat:
                 raise RuntimeError(
                     f"{key} {role} returned HTTP {response.status_code}, see trace"
                 )
-            data = response.json()
+            data = self._result(key, response)
             choice = data["choices"][0]
             text = choice["message"].get("content") or ""
             log(
@@ -313,8 +368,12 @@ class Chat:
         """Constrain the wire format independently of each verbatim role prompt."""
         from jsonschema import Draft202012Validator
 
-        from .prompts import PROMPTS
+        from .prompts import ALL_PROMPTS as PROMPTS
 
+        if role == "constructor" and set(context) - {
+            "target", "summary", "harness", "pages", "selected", "documents", "remaining", "nodes"
+        }:
+            raise ValueError("Invalid Constructor handoff")
         if role == "executor" and set(context) != {"graph"}:
             raise ValueError("Only a graph can reach the Executor")
         if role in ("explorer", "executor") and (
@@ -344,7 +403,8 @@ class Chat:
                 schema=schema,
                 max_tokens=budget,
             )
-            response = self.http.post(
+            response = self._post(
+                backend,
                 url.rstrip("/") + "/chat/completions",
                 json={
                     "model": model,
@@ -370,7 +430,7 @@ class Chat:
                 raise RuntimeError(
                     f"{role} HTTP {response.status_code}: {response.text[:300]}"
                 )
-            data = response.json()
+            data = self._result(backend, response)
             choice = data["choices"][0]
             output = choice["message"].get("content") or ""
             log(

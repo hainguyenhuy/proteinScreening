@@ -1,3 +1,5 @@
+> Historical standalone workflow. See [README.md](README.md) for the active Constructor RSI pipeline.
+
 # Protein screening
 
 The six [system prompts](screening/agent_prompts/) contain the text blocks from

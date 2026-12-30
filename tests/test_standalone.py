@@ -10,7 +10,7 @@ from screening.cohort import read
 from screening.harness import TEMPLATE, read_tree
 from screening.harness.keyed import collections, render, revise
 from screening.llm import Chat
-from screening.pipeline import investigate, publish_experience, update_experience
+from screening.standalone_pipeline import investigate, publish_experience, update_experience
 from screening.prompts import PROMPTS
 from screening.replay import Replay
 from screening.score import extract, match_distinct, score, summary

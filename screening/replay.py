@@ -5,7 +5,7 @@ from collections import deque
 
 from jsonschema import Draft202012Validator
 
-from .prompts import PROMPTS
+from .prompts import ALL_PROMPTS as PROMPTS
 from .storage import compact
 
 

@@ -463,7 +463,7 @@ def test_publication_identifiers_and_schema():
 def test_model_validation_retry(monkeypatch, tmp_path):
     from screening.llm import Trace
 
-    chat = Chat()
+    chat = Chat("mixed")
     replies = iter(["truncated", '{"hypotheses":[],"gaps":"none"}'])
 
     def post(url, json, timeout):

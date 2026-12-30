@@ -28,11 +28,10 @@ def extract(root, task):
     actual = read(path / "report.json")
     history = read(path / "investigation.json")
     feedback = read(path / "feedback.json")
-    # The report is the Chair's grounded final answer: it may drop or weaken the Executor's
-    # last prediction but may not invent a function or restate an activity.
-    executor_final = history[-1]["prediction"]
+    # Every reported activity must be grounded in the final prediction.
+    last_prediction = history[-1]["prediction"]
     grounded = {(f["id"], f["activity"]) for f in actual["functions"]} <= {
-        (f["id"], f["activity"]) for f in executor_final["functions"]
+        (f["id"], f["activity"]) for f in last_prediction["functions"]
     }
     if (
         complete["passes"] != len(history)
@@ -50,7 +49,14 @@ def extract(root, task):
     predictions = [
         sentence(f["activity"] for f in p["prediction"]["functions"]) for p in history
     ]
-    final_graph = history[-1]["graph"]
+    constructor = "local_graph" in history[-1]
+    final_graph = history[-1]["local_graph" if constructor else "graph"]
+    rationale_limit, conclusion_limit = (240, 300) if constructor else (210, 240)
+    adoptions = sum(r["chair_decision"]["decision"] == "ADOPT" for r in history[:-1])
+    # Constructor versions advance even when the Chair keeps all instructions.
+    changes = adoptions if constructor else (
+        history[-1]["harness"]["version"] - history[0]["harness"]["version"]
+    )
     with (path / "events.jsonl").open(encoding="utf-8") as trace:
         calls = [
             event for line in trace if (event := json.loads(line))["event"] == "tool"
@@ -70,18 +76,15 @@ def extract(root, task):
         "tool_failures": len(errors),
         "failed_tools": " ".join(sorted(set(errors))),
         "activity_limit": sum(len(f["activity"]) == 220 for f in actual["functions"]),
-        "rationale_limit": sum(len(f["rationale"]) == 210 for f in actual["functions"]),
-        "conclusion_limit": int(len(actual["conclusion"]) == 240),
-        "harness_changes": history[-1]["harness"]["version"]
-        - history[0]["harness"]["version"],
+        "rationale_limit": sum(len(f["rationale"]) == rationale_limit for f in actual["functions"]),
+        "conclusion_limit": int(len(actual["conclusion"]) == conclusion_limit),
+        "harness_changes": changes,
         "reference_count": len(feedback["functions"]),
         "graph_layers": len(
-            {n["layer"] for n in final_graph["nodes"] if n["id"] != "target"}
+            {n.get("layer", n.get("type")) for n in final_graph["nodes"] if n["id"] != "target"}
         ),
         "edges": len(final_graph["edges"]),
-        "adoptions": sum(
-            r["chair_decision"]["decision"] == "ADOPT" for r in history[:-1]
-        ),
+        "adoptions": adoptions,
         "supported_pair": any(p["status"] == "supported" for p in actual["pairs"]),
         "prediction": sentence(f["activity"] for f in actual["functions"]),
         "reference": reference,

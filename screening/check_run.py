@@ -11,7 +11,7 @@ from .harness import read_tree
 from .harness.keyed import collections, render, revise
 from .harness.tree import diff
 from .harness.workspace import EXPERIENCE_FILE
-from .pipeline import publish_experience, studies_view
+from .standalone_pipeline import publish_experience, studies_view
 from .prompts import PROMPTS
 from .storage import Target, save
 

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "prompt": "Investigate whether one chain supports distinct functions. Seek direct support for each claim and state what would distinguish alternatives.",
+  "guardrails": "Keep target evidence separate from neighbor annotations. An association alone establishes neither a physical interaction nor a shared molecular activity.",
+  "memory": "Within this run, track the setting, supporting records, contradictions and missing observations for each hypothesis.",
+  "skills": "Compare each candidate with the same-chain alternative. Check whether two putative functions describe separate activities or two descriptions of one activity.",
+  "tool_guidance": "Start with the target document and its cellular context. Inspect selected neighbors, their annotations and a contrasting route through the graph.",
+  "scripts": "For each candidate, trace the path to the target, inspect document coverage, check conflicting evidence and calibrate support.",
+  "plugins": "Before delivery, check for repeated evidence, unconnected claims and unsupported transfers of function."
+}

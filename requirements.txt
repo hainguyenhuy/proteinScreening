@@ -2,3 +2,5 @@
 -r tools/interactional_tools/requirements.txt
 -r tools/conditional_tools/requirements.txt
 jsonschema>=4.21,<5
+scipy>=1.11,<2
+python-dotenv>=1,<2

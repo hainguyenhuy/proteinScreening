@@ -1,0 +1,54 @@
+# Protein screening with Constructor RSI
+
+The active pipeline follows the **new structure** page of [the design](rsi-protein-new-structure.svg). It uses one global graph for each query and a separate, inspectable local graph for each Constructor trial. Older multi-evidence runs remain readable through the archived standalone modules.
+
+## Prepare the data
+
+Use Python 3.10 or newer and install `requirements.txt`. Set `MONGODB_URI` in the shell using the replica set credentials. Reads come from `protein_function_discovery.moonprot` and `proteins`. Writes are limited to `knowledge_graph` and `protein_documents`. The following commands do not contact an LLM.
+
+```bash
+python -m screening.proteinkg
+python -m screening.source_data
+python -m screening.moon_sequences
+python -m screening.match_sequences
+python -m screening.prepare --download
+python -m screening.context_data
+python -m screening.verify_dataset --sources
+```
+
+The verified ProteinKG25 ZIP and SQLite index are cached under `data/kg25`. The [project download](https://zjunlp.github.io/project/ProteinKG25/) can also be placed at `data/kg25/ProteinKG25.zip` before indexing. STRING, UniProt and sequence-only extracts from public MoonProt pages are cached under `data/string`. The accession and evidence links in [reference_ids.json](screening/reference_ids.json) provide explicitly marked substitutes for a subset of records without usable sequences. See [dataset coverage](DATASET.md) before selecting targets. Original MoonProt pages are served over HTTP. The parser checks the record ID and discards the HTML, FASTA header and annotations. Local resolved sequences take precedence. Source and accession matches can differ from STRING representative sequences. Use `match`, `sequence_source`, `source_mapping` and `string_sequence_exact` to stratify coverage.
+
+Completed downloads and published taxon groups are reusable. Retry missing files with `python -m screening.prepare --download`. Use `--refresh` after replacing existing inputs. Run context enrichment after graph preparation. `data/coverage.json` reports pending, unresolved, isolated and mapped records. Unresolved records lack a usable query sequence. Isolated graphs have the query document and available non-MF annotations but no unambiguous STRING protein. These statuses are coverage limitations, never negative biological findings.
+
+## Storage and leakage checks
+
+Read a graph through `screening.knowledge.lookup(db, mid=...)`. Each `kind=graph` record has a unique MoonProt ID. A mapped graph contains the complete induced neighborhood through two STRING hops, with no additional confidence cutoff. Membership lists and shared adjacency records avoid duplicating millions of edges and exceeding BSON size limits. STRING neighbors are packed as repeated little-endian uint32 catalog index and uint16 combined score. The catalog is keyed by network ID. STRING associations are symmetric. Their scores use the [0–1000 download scale](https://string-db.org/cgi/download).
+
+ProteinKG25 supplies positive protein–GO associations deduplicated across relation variants. Only the focal protein's molecular-function edges are removed. A shared term can still have neighbor edges. The reader filters reverse traversal too. Global GO labels live in the graph. GO documents carry just ID and aspect. Protein documents use an allowlist of sequence, length, taxonomy, component IDs, PDB and AlphaFold identifiers, and available measurements. RCSB geometry describes observed C-alpha coordinates of a chain with a matching sequence segment. Human Protein Atlas measurements cover human proteins where matched. Missing measurements remain absent. Never expose raw shared adjacency or unrestricted database queries to an agent.
+
+## Run and inspect
+
+Set the installed model tag in the project root `.env`. For example:
+
+```dotenv
+OLLAMA_MODEL=mistral-small:latest
+```
+
+Run `ollama list` to see installed tags. Start `ollama serve` if the local service is stopped. All roles use the configured tag on the next invocation. Leave off `--model` for automatic selection. Shell values override the file. Optional `OLLAMA_HOST` defaults to `http://127.0.0.1:11434` and `OLLAMA_CONTEXT` defaults to 131072. Use a local chat model supporting structured outputs and enough context for all trials. The input length check is approximate on Ollama. Choose a fresh output directory when changing tags or context. Clearing `OLLAMA_MODEL` restores the Granite default.
+
+Configure the existing OpenAI-compatible endpoint with `GRANITE_URL`, `GRANITE_MODEL` and `GRANITE_CONTEXT`. Use a long-context model server. The default 4096-token Granite window is too small for full trajectories. For example, set `GRANITE_CONTEXT=131072` if the server is configured for that window. Check the server configuration for every backend. The examples below are for a later experiment.
+
+```bash
+python -m screening predict target.fasta --out runs/prediction
+python -m screening studies
+python -m screening backtest --ids 5 --out runs/labeled
+python -m screening audit runs/labeled
+```
+
+FASTA headers are discarded. Uncatalogued sequences require a unique exact hit in the cached STRING files. JSON targets can specify a taxon and accession. The labeled CLI requires resolved references and indexed studies. The manifest workflow uses `screening.cohort` and `screening.experiment` with the same graph reader.
+
+Each revision runs the base Constructor, obtains independent Bio and Graph proposals, applies both to fresh trials, and submits all three harnesses, trajectories, predictions and local graphs to the Chair. The Chair selects tested instructions per component. All seven components are declarative, including scripts and plugins. A final Constructor run uses the adopted harness. Each observation saves its graph overview, actions, trials, harnesses, report and final local graph. `--rounds k` produces 3k+1 Constructor trials.
+
+Only after freezing the report does the Reflector see feedback. The library retains lesson evidence across observations, counts one vote per distinct sequence and supports challenges and retirement. Reviewers receive recent and well-supported active guidance. The Constructor receives only its harness and graph evidence. Labeled runs carry the adopted harness and library forward. Unlabeled predictions leave both unchanged.
+
+Run offline tests with `python -m pytest tests`. The dataset verifier checks stored graph memberships, edge counts, reverse GO indexes, document fields and target masks. With `--sources` it also compares stored associations, confidence scores and neighbor annotations against the downloaded files. Run all checks locally with the cache and a read-only MongoDB connection.

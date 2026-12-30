@@ -1,4 +1,4 @@
-"""Read-only data boundary. A task contains no MoonProt annotation or literature."""
+"""Data boundary. A task contains no MoonProt annotation or literature."""
 
 import getpass
 import json
@@ -25,7 +25,7 @@ def save(path: Path, value):
 
 @contextmanager
 def database():
-    uri = os.getenv("MONGODB_URI") or getpass.getpass("Read-only MongoDB URI: ")
+    uri = os.getenv("MONGODB_URI") or getpass.getpass("MongoDB URI: ")
     try:
         client = MongoClient(
             uri,
@@ -40,7 +40,7 @@ def database():
         with client:
             yield client["protein_function_discovery"]
     except PyMongoError as exc:
-        raise RuntimeError(f"MongoDB read failed ({type(exc).__name__})") from None
+        raise RuntimeError(f"MongoDB operation failed ({type(exc).__name__})") from None
 
 
 class Target(BaseModel):
