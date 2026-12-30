@@ -182,6 +182,14 @@ class ProteinKG:
             if not relation.startswith("NOT|")
         ))
 
+    def molecular_functions(self, accession: str) -> dict[str, str]:
+        """All positive MF annotations for the accession, deduplicated across splits."""
+        return {go: label for go, aspect, label in self.terms(accession) if aspect == "MF"}
+
+    def function_vocabulary(self) -> dict[str, str]:
+        """The complete MF vocabulary, independent of any protein's annotations."""
+        return dict(self.db.execute("SELECT go, label FROM term WHERE aspect='MF'"))
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

@@ -1,4 +1,4 @@
-"""Standalone system messages taken verbatim from prompt_sample.md."""
+"""Load required RSI prompts independently of optional standalone role files."""
 
 from pathlib import Path
 
@@ -7,6 +7,7 @@ ROLES = ("explorer", "executor", "agent", "bio", "chair", "reflector")
 PROMPTS = {
     name: (DIRECTORY / f"{name}.md").read_text(encoding="utf-8").removesuffix("\n")
     for name in ROLES
+    if (DIRECTORY / f"{name}.md").is_file()
 }
 
 RSI_PROMPTS = {

@@ -26,6 +26,59 @@ Read a graph through `screening.knowledge.lookup(db, mid=...)`. Each `kind=graph
 
 ProteinKG25 supplies positive protein–GO associations deduplicated across relation variants. Only the focal protein's molecular-function edges are removed. A shared term can still have neighbor edges. The reader filters reverse traversal too. Global GO labels live in the graph. GO documents carry just ID and aspect. Protein documents use an allowlist of sequence, length, taxonomy, component IDs, PDB and AlphaFold identifiers, and available measurements. RCSB geometry describes observed C-alpha coordinates of a chain with a matching sequence segment. Human Protein Atlas measurements cover human proteins where matched. Missing measurements remain absent. Never expose raw shared adjacency or unrestricted database queries to an agent.
 
+## Run a KG25 experiment on K MoonProt proteins
+
+From the project root, set `MONGODB_URI`, start Ollama and set `OLLAMA_MODEL` in `.env`.
+The command uses the prepared MongoDB graphs and `data/kg25/index.sqlite`. Build the local
+index with `python -m screening.proteinkg` if needed.
+
+```bash
+python -m screening.experiment --proteins 100 --out runs/kg25-100 --rounds 2 --steps 3
+```
+
+Replace 100 with the desired count. The first invocation selects the first K eligible records
+in MoonProt ID order and saves them in `runs/kg25-100/cohort/`. It requires distinct accessions
+and sequences, resolved MoonProt mappings with function descriptions, a prepared graph with
+a STRING neighbor and protein–GO edges, and at least one positive ProteinKG25 molecular
+function for the same accession and exact sequence. It stops before any model calls if fewer
+than K qualify. It uses indexed studies when present and falls back to the record's citations
+otherwise. Run `python -m screening studies` before selecting a cohort to include enriched
+publication metadata.
+
+Rerun the identical command to resume. The manifest, prompts, harness template, model and
+settings must stay fixed. Each completed task updates the cumulative experience and these files.
+
+| Output in the run directory | Contents |
+|---|---|
+| `function_comparison.html` | Table of predictions, every MoonProt function description and all positive KG25 molecular functions. Matched terms appear in green. |
+| `function_comparison.csv` | One row per completed protein with the same lists, matched GO IDs and metrics. |
+| `kg25_metrics.json` | Overall metrics and per-protein details, including each prediction's mapped GO ID or null. |
+
+**Strict KG25 Accuracy** is the mean of each scored protein's Jaccard similarity, the number of
+matched functions divided by the size of the union of predicted and reference functions.
+**Relaxed KG25 Accuracy** (recall) divides the number of matched functions by the
+number of actual KG25 functions for each protein, then averages across scored proteins.
+Extra predictions do not lower this score. Both `relaxed_kg25_accuracy` and `recall`
+contain this value in the JSON and CSV reports.
+
+Only the frozen final report is scored. The reference set contains positive molecular
+function annotations across the ProteinKG25 release splits. MoonProt descriptions are for
+comparison and do not enter this score. The scorer never sends target annotations to agents.
+
+A prediction must be an exact MF GO ID, an unambiguous label in the full MF vocabulary, or
+a matching `label (GO:1234567)` pair. Matching ignores case, underscores, extra whitespace
+and trailing periods. Paraphrases can miss. Each distinct unmapped activity counts as an
+unmatched prediction. Duplicate predictions count once. A protein with no predictions
+scores zero. Missing references or sequence mismatches in older runs are reported as
+unscored and excluded from averages. Precision and recall are also averaged per protein.
+
+To rebuild the reports from a complete or interrupted experiment without MongoDB or a model,
+run the following command with the experiment directory containing `manifest.json`.
+
+```bash
+python -m screening.kg25_score runs/kg25-100
+```
+
 ## Run and inspect
 
 Set the installed model tag in the project root `.env`. For example:
