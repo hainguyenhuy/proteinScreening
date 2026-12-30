@@ -5,6 +5,7 @@ from collections import deque
 
 from jsonschema import Draft202012Validator
 
+from .llm import bounded_selection, structured_prompt
 from .prompts import ALL_PROMPTS as PROMPTS
 from .storage import compact
 
@@ -40,7 +41,7 @@ class Replay:
     def structured(self, role, name, context, schema, log, budget, validate=None):
         backend = self.chat.backend(role)
         messages = [
-            {"role": "system", "content": PROMPTS[role]},
+            {"role": "system", "content": structured_prompt(PROMPTS[role], backend, name, schema)},
             {"role": "user", "content": compact(context)},
         ]
         while len(self.queue) >= 2:
@@ -62,6 +63,8 @@ class Replay:
             self.queue.popleft()
             try:
                 result = json.loads(reply["output"])
+                if role == "constructor" and name == "Select" and reply.get("bounded_selection"):
+                    result = bounded_selection(result, context)
                 if not Draft202012Validator(schema).is_valid(result):
                     continue
                 if validate:
@@ -79,7 +82,15 @@ class Replay:
                     replay={"trace": str(self.trace), "utc": event["utc"]},
                 )
             # Calls rejected only by an earlier validator may have recorded retries.
-            while len(self.queue) >= 2 and self.queue[0].get("attempt", 0) > 0:
+            # A previously replayed request may start at a nonzero attempt because
+            # rejected responses were omitted from that trace. Keep those accepted calls.
+            while (
+                len(self.queue) >= 2
+                and self.queue[0].get("attempt", 0) > 0
+                and not self.queue[0].get("replay")
+                and self.queue[0].get("contract") == name
+                and self.queue[0].get("role") == role
+            ):
                 self.queue.popleft()
                 self.queue.popleft()
             return result

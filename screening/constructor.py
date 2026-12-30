@@ -107,7 +107,10 @@ def _check_selection(target, plan, visible, selected, documents):
             raise ValueError("Connect document nodes to the target using selected edges")
         key = (node, offset)
         if key in seen:
-            raise ValueError("Repeated document page")
+            raise ValueError(
+                f"Repeated document page {node} at offset {offset}. Omit this request. "
+                "Use nodes=[] if no new documents are needed."
+            )
         seen.add(key)
         if offset and not any(
             d["node_id"] == node and d["document"].get("next_offset") == offset for d in documents

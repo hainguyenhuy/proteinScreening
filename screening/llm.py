@@ -181,6 +181,95 @@ def constrain(field, values):
         field["maxItems"] = 0
 
 
+def unread_document_schema(schema, documents):
+    """Limit document retrieval without restricting graph expansion from read nodes."""
+    fields = schema["properties"]
+    choices = fields["nodes"]
+    nodes = choices["items"]["properties"]["node_id"]["enum"]
+    offsets = {node: 0 for node in nodes}
+    for page in documents:
+        offsets[page["node_id"]] = page["document"].get("next_offset")
+
+    groups = {}
+    for node in nodes:
+        offset = offsets[node]
+        if offset is not None:
+            groups.setdefault(offset, []).append(node)
+    variants = [
+        keyed({
+            "node_id": {"type": "string", "enum": available},
+            "offset": {"type": "integer", "const": offset},
+        })
+        for offset, available in groups.items()
+    ]
+    requests = {"const": []}
+    if variants:
+        requests = {
+            **choices,
+            "items": variants[0] if len(variants) == 1 else {"anyOf": variants},
+            "maxItems": min(choices["maxItems"], sum(map(len, groups.values()))),
+        }
+    return keyed({**fields, "nodes": requests})
+
+
+def bounded_selection(result, context):
+    """Reuse cached reads and enforce the caller's exploration budget before execution."""
+    if not isinstance(result, dict) or not isinstance(result.get("nodes"), list):
+        return result
+    cached = [
+        {"node_id": doc["node_id"], "offset": doc["offset"]}
+        for doc in context.get("documents", [])
+    ]
+    nodes = []
+    for page in result["nodes"]:
+        if page not in cached and page not in nodes:
+            nodes.append(page)
+    plan = {**result, "nodes": nodes}
+    if context.get("remaining") == 0 and isinstance(result.get("expand"), list):
+        plan["expand"] = []
+    return plan
+
+
+def structured_prompt(mission, backend, name, schema):
+    """Show Ollama the text limits that its JSON grammar may not enforce."""
+    if backend != "ollama":
+        return mission
+    limits = {}
+
+    def visit(field, path):
+        if "maxLength" in field:
+            limits[path] = field["maxLength"]
+        for key, child in field.get("properties", {}).items():
+            visit(child, f"{path}.{key}" if path else key)
+        if "items" in field and isinstance(field["items"], dict):
+            visit(field["items"], path + "[]")
+        for child in field.get("anyOf", []):
+            visit(child, path)
+
+    visit(schema, "")
+    if not limits:
+        return mission
+    bounds = ", ".join(f"{k} <= {v}" for k, v in limits.items())
+    return (
+        f"{mission}\n\nRespond to {name} now. Maximum characters including spaces per field "
+        f"({bounds}). Write concise phrases well below the limits."
+    )
+
+
+def validation_issue(error):
+    """Give actionable feedback even when a long rejected value would hide the error."""
+    if error.context:
+        return validation_issue(max(error.context, key=lambda e: len(e.absolute_path)))
+    path = ".".join(map(str, error.absolute_path))
+    if error.validator in ("maxLength", "maxItems"):
+        unit = "characters" if error.validator == "maxLength" else "items"
+        return (
+            f"{path} has {len(error.instance)} {unit}. Maximum {error.validator_value} "
+            f"{unit}. Shorten this field and return the complete corrected JSON."
+        )
+    return f"{path} {error.message[:160]}"
+
+
 class Chat:
     def __init__(self, mode=None):
         config = {**dotenv_values(ENV_FILE), **os.environ}
@@ -377,10 +466,13 @@ class Chat:
             & {"experience", "studies", "ground_truth", "prediction", "history"}
         ):
             raise ValueError("Invalid handoff")
-        mission = PROMPTS[role]
         backend = self.backend(role)
+        mission = structured_prompt(PROMPTS[role], backend, name, schema)
         url, model = self.endpoints[backend]
         validator = Draft202012Validator(schema)
+        if role == "constructor" and name == "Select" and context.get("documents"):
+            # Constrain generation. The original schema and action checks still validate the result.
+            schema = unread_document_schema(schema, context["documents"])
         messages = [
             {"role": "system", "content": mission},
             {"role": "user", "content": compact(context)},
@@ -429,6 +521,9 @@ class Chat:
             data = self._result(backend, response)
             choice = data["choices"][0]
             output = choice["message"].get("content") or ""
+            # Preserve the raw model output. Replay uses the same budget rules only for
+            # responses recorded with this flag, never for older rejected attempts.
+            selection = role == "constructor" and name == "Select"
             log(
                 "response",
                 role=role,
@@ -438,12 +533,18 @@ class Chat:
                 usage=data.get("usage"),
                 finish=choice["finish_reason"],
                 output=output,
+                **({"bounded_selection": True} if selection else {}),
             )
             try:
                 result = json.loads(output)
+                if selection:
+                    plan = bounded_selection(result, context)
+                    if plan != result:
+                        log("selection_adjusted", role=role, plan=plan)
+                    result = plan
                 error = next(validator.iter_errors(result), None)
                 if error:
-                    raise ValueError(f"{list(error.path)} {error.message[:160]}")
+                    raise ValueError(validation_issue(error))
                 if validate:
                     validate(result)
                 return result
