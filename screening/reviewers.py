@@ -1,11 +1,10 @@
 """Independent domain reviews, harness synthesis and final Chair adjudication."""
 
 import json
-import re
 from pathlib import Path
 
 from .adjudication import prediction_schema, validate_report
-from .constructor import graph_page
+from .constructor import graph_page, with_citation_defaults
 from .contracts import ids, items, one, string
 from .evidence import shared_records
 from .experience import TEXT, check_general
@@ -162,8 +161,6 @@ def validate_decision(base, pool, decision, target, experience, *, final_only=Fa
                 raise ValueError(f"Write the complete instruction for {key}")
             check_general(text, target, private)
     validate_report(pool, decision["prediction"])
-    if re.search(r"\b(?:base|bio|graph):[FEDN]\d+\b", json.dumps(decision), re.IGNORECASE):
-        raise ValueError("Cite shared evidence IDs and omit trial attribution")
 
 
 def chair(chat, graph, log, overview, trials, pool, experience, target, folder, proposals):
@@ -197,6 +194,7 @@ def chair(chat, graph, log, overview, trials, pool, experience, target, folder, 
         resolve,
     )
     decision = resolve(reply)
+    decision = {**decision, "prediction": with_citation_defaults(decision["prediction"])}
     save(folder / "chair.json", decision)
     save(folder / "evidence_map.json", pool["evidence_map"])
     log("chair_decision", decision=decision)

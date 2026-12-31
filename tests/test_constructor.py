@@ -177,18 +177,41 @@ def test_isolated_target_allows_abstention(tmp_path):
     validate_run(run)
 
 
+def test_constructor_accepts_hypotheses_without_recorded_evidence(tmp_path):
+    answer = deepcopy(RESULT)
+    for key in ("new_nodes", "new_edges", "functions"):
+        del answer[key][0]["evidence"]
+    del answer["functions"][0]["against"]
+    run = construct(Chat(FIRST, SECOND, answer), Graph(), {}, Trace(tmp_path / "trace"))
+    validate_run(run)
+    function = run["prediction"]["functions"][0]
+    assert function["evidence"] == function["against"] == []
+    local = run["local_graph"]
+    assert {n["id"] for n in local["nodes"] if n["origin"] == "constructed"} == {"F1", "N1"}
+    assert {e["id"] for e in local["edges"] if e["origin"] == "constructed"} == {"P1", "I1"}
+
+
+def test_constructor_preserves_unverified_references(tmp_path):
+    answer = deepcopy(RESULT)
+    answer["functions"][0].update(evidence=["E18", "agent knowledge"], against=["E18"])
+    answer["new_edges"][0]["evidence"] = ["I1"]
+    answer["new_nodes"][0]["evidence"] = ["E2"]
+    run = construct(Chat(FIRST, SECOND, answer), Graph(), {}, Trace(tmp_path / "trace"))
+    validate_run(run)
+    assert run["prediction"]["functions"] == answer["functions"]
+    assert run["trajectory"][-2]["new_edges"] == answer["new_edges"]
+    assert run["trajectory"][-2]["new_nodes"] == answer["new_nodes"]
+
+
 @pytest.mark.parametrize(
     "bad",
     [
         {"new_edges": []},
         {"functions": []},
-        {"functions": [dict(RESULT["functions"][0], against=["D4"])]},
-        {"new_edges": [dict(RESULT["new_edges"][0], evidence=["I1"])]},
-        {"new_nodes": [dict(RESULT["new_nodes"][0], evidence=["E2"])]},
         {"pairs": [{"function_ids": ["F1", "F2"], "status": "supported", "reason": "unsupported"}]},
     ],
 )
-def test_rejects_disconnected_or_ungrounded_inferences(bad, tmp_path):
+def test_rejects_disconnected_graphs_and_invalid_pairs(bad, tmp_path):
     with pytest.raises((ValueError, ValidationError)):
         construct(Chat(FIRST, SECOND, dict(RESULT, **bad)), Graph(), {}, Trace(tmp_path / "trace"))
 

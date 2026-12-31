@@ -398,7 +398,81 @@ def test_chair_can_combine_evidence_across_trials_without_attribution():
     )
 
 
-def test_chair_reports_only_selected_activities_and_grounded_evidence():
+def test_chair_can_propose_functions_when_constructor_abstains(tmp_path, monkeypatch):
+    folder = tmp_path / "task-001"
+    chat = Chat("granite")
+    chat.windows["granite"] = 131072
+    calls = []
+
+    def reply(url, json, timeout):
+        import json as codec
+
+        name = json["response_format"]["json_schema"]["name"]
+        calls.append(name)
+        context = codec.loads(json["messages"][1]["content"])
+        if name == "Select":
+            result = {
+                "goal": "Check target",
+                "nodes": [{"node_id": "T", "offset": 0}],
+                "edges": ["E1"],
+                "expand": [],
+            }
+        elif name == "Construct":
+            result = {
+                "functions": [],
+                "pairs": [],
+                "conclusion": "No proposals.",
+                "new_nodes": [],
+                "new_edges": [],
+            }
+        elif name == "Proposal":
+            result = {
+                "base_version": 1,
+                "assessment": "No edits.",
+                "experience_used": [],
+                "edits": [],
+            }
+        else:
+            assert name == "ChairDecision"
+            assert context["final_only"] and not context["activities"]
+            function = {
+                "id": "F1",
+                "activity": "new hypothesis",
+                "context": "unknown",
+                "support": "tentative",
+                "rationale": "Based on prior knowledge.",
+            }
+            result = {
+                "prediction": {
+                    "functions": [
+                        function,
+                        dict(
+                            function, id="F2", activity="another activity", evidence=["E18", "E19"]
+                        ),
+                    ],
+                    "pairs": [
+                        {"function_ids": ["F1", "F2"], "status": "candidate", "reason": "Distinct."}
+                    ],
+                    "conclusion": "Two hypotheses.",
+                }
+            }
+        return SimpleNamespace(
+            ok=True,
+            json=lambda: {
+                "choices": [{"message": {"content": codec.dumps(result)}, "finish_reason": "stop"}]
+            },
+        )
+
+    monkeypatch.setattr(chat.http, "post", reply)
+    report = investigate(TARGET, ExampleGraph(), chat, folder, tmp_path / "library.json", rounds=3)
+    assert calls == ["Select", "Construct", "Proposal", "Proposal", "ChairDecision"]
+    assert report == read(folder / "report.json") == read(folder / "chair.json")["prediction"]
+    assert report["functions"][0]["evidence"] == report["functions"][0]["against"] == []
+    assert report["functions"][1]["evidence"] == ["E18", "E19"]
+    assert audit_rsi(folder)[0]["functions"] == 2
+
+
+def test_chair_checks_structure_without_requiring_evidence_or_prior_proposals():
     pool = {
         "activities": {
             "activity": {"evidence": ["E1", "D2"], "against": ["D1"], "indirect": ["E1"]},
@@ -415,14 +489,14 @@ def test_chair_reports_only_selected_activities_and_grounded_evidence():
     prediction = {"functions": [claim], "pairs": [], "conclusion": "Reviewed."}
     validate_report(pool, prediction)
     for changes in (
-        {"activity": "invented"},
+        {"activity": "independent hypothesis"},
+        {"evidence": []},
         {"evidence": ["E2"]},
         {"evidence": ["D2"]},
         {"evidence": ["E1", "E1"]},
         {"against": ["D2"]},
     ):
-        with pytest.raises(ValueError):
-            validate_report(pool, dict(prediction, functions=[{**claim, **changes}]))
+        validate_report(pool, dict(prediction, functions=[{**claim, **changes}]))
     with pytest.raises(ValueError, match="at most once"):
         validate_report(pool, dict(prediction, functions=[claim, dict(claim, id="F2")]))
     with pytest.raises(ValueError, match="Pair must cite"):

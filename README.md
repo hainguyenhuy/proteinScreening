@@ -102,7 +102,7 @@ FASTA headers are discarded. Uncatalogued sequences require a unique exact hit i
 
 Each round starts with one Constructor run. Bio and Graph independently review it and may each propose zero to three edits. Only a nonempty proposal triggers a Constructor rerun. The Chair combines both reviews and all available trials into one decision in `round-i/chair.json`. The saved decision has two fields.
 
-- `prediction` gives the current protein's functions, pairs and conclusion. Each function cites shared edge and document IDs. Repeated observations count once. The separate `round-i/evidence_map.json` links the original trial records to those IDs.
+- `prediction` gives the current protein's functions, pairs and conclusion. Python accepts new hypotheses even when earlier trials proposed no functions. Citations are optional and unverified. The saved function lists `evidence` and `against` default to empty arrays. Use `round-i/evidence_map.json` to look up known trial IDs in the pooled graph.
 - `next_harness` contains all seven instructions for the following round. The Chair can combine improvements within any component. The last proposed harness carries forward to the next labeled observation.
 
 The observation's `chair.json` is the last round's decision. Its `prediction` becomes `report.json` for scoring and reflection. The corresponding `local_graph.json` contains the pooled observations and accepted functions. Each trial's complete graph stays in its round directory.

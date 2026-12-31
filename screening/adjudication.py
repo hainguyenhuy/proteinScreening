@@ -1,7 +1,7 @@
 """Pool observations across trials so the Chair can report one set of functions."""
 
-from .constructor import assemble_graph, pair_schema
-from .contracts import ids, items, one, string, validate_prediction
+from .constructor import assemble_graph, prediction_fields
+from .contracts import validate_prediction
 from .llm import keyed
 
 
@@ -40,8 +40,9 @@ def pool_observations(trials):
             label = labels.setdefault(key, row["activity"])
             entry = activities.setdefault(label, {"evidence": [], "against": [], "indirect": []})
             for field in ("evidence", "against"):
-                for ref in row[field]:
-                    shared = local[ref]
+                for ref in row.get(field, []):
+                    # Translate known references for the Chair's context only.
+                    shared = local.get(ref, ref)
                     if shared not in entry[field]:
                         entry[field].append(shared)
                     if (
@@ -61,45 +62,19 @@ def pool_observations(trials):
 
 
 def prediction_schema(pool):
-    activities = pool["activities"]
-    names = [f"F{i + 1}" for i in range(len(activities))]
-    references = [*pool["edges"], *pool["documents"]]
-    functions = {"const": []}
-    if activities:
-        function = keyed(
-            {
-                "id": one(names),
-                "activity": one(activities),
-                "context": string(),
-                "support": one(("indirect", "tentative")),
-                "evidence": ids(references, len(references), 1),
-                "against": ids(references, len(references)),
-                "rationale": string(),
-            }
-        )
-        functions = items(function, len(activities))
-    return keyed({"functions": functions, "pairs": pair_schema(names), "conclusion": string()})
+    """The pool provides context. The Chair can propose activities even if it is empty."""
+    return keyed(prediction_fields())
 
 
 def validate_report(pool, prediction):
-    """Check that each reported activity uses its own observations, across any trials."""
+    """Check the structure of the Chair's output independently of its evidence."""
     validate_prediction(prediction)
     labels, pairs = set(), set()
     for row in prediction["functions"]:
         label = row["activity"]
-        if label not in pool["activities"] or label in labels:
-            raise ValueError("Use each available activity at most once")
+        if label in labels:
+            raise ValueError("Report each activity at most once")
         labels.add(label)
-        entry = pool["activities"][label]
-        for field in ("evidence", "against"):
-            refs = set(row[field])
-            if len(refs) != len(row[field]) or not refs.issubset(entry[field]):
-                raise ValueError(f"For {label}, select distinct {field} IDs from {entry[field]}")
-        evidence = set(row["evidence"])
-        if not evidence or evidence.intersection(row["against"]):
-            raise ValueError("Cite support and separate it from opposing observations")
-        if row["support"] == "indirect" and not evidence.intersection(entry["indirect"]):
-            raise ValueError(f"Use tentative support for {label} with the selected evidence")
     for pair in prediction["pairs"]:
         key = frozenset(pair["function_ids"])
         if key in pairs:
