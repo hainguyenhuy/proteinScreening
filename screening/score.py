@@ -28,11 +28,16 @@ def extract(root, task):
     actual = read(path / "report.json")
     history = read(path / "investigation.json")
     feedback = read(path / "feedback.json")
-    # Every reported activity must be grounded in the final prediction.
-    last_prediction = history[-1]["prediction"]
-    grounded = {(f["id"], f["activity"]) for f in actual["functions"]} <= {
-        (f["id"], f["activity"]) for f in last_prediction["functions"]
-    }
+    reviewed = complete.get("report_source") == "chair"
+    if reviewed:
+        final = history[-1]
+        chair = final.get("final_chair") or final.get("chair_decision", {})
+        grounded = actual == chair.get("prediction")
+    else:
+        # Archived runs may have dropped activities from the last trial.
+        grounded = {(f["id"], f["activity"]) for f in actual["functions"]} <= {
+            (f["id"], f["activity"]) for f in history[-1]["prediction"]["functions"]
+        }
     if (
         complete["passes"] != len(history)
         or not grounded
@@ -50,9 +55,23 @@ def extract(root, task):
         sentence(f["activity"] for f in p["prediction"]["functions"]) for p in history
     ]
     constructor = "local_graph" in history[-1]
-    final_graph = history[-1]["local_graph" if constructor else "graph"]
+    final_graph = (
+        read(path / "local_graph.json")
+        if reviewed
+        else history[-1]["local_graph" if constructor else "graph"]
+    )
     rationale_limit, conclusion_limit = (240, 300) if constructor else (210, 240)
-    adoptions = sum(r["chair_decision"]["decision"] == "ADOPT" for r in history[:-1])
+    adoptions = 0
+    for record in history:
+        decision = record.get("chair_decision", {})
+        if "next_harness" in decision:
+            adoptions += any(
+                text != record["harness"][key]
+                for key, text in decision["next_harness"].items()
+                if key != "version"
+            )
+        else:
+            adoptions += decision.get("decision") == "ADOPT"
     # Constructor versions advance even when the Chair keeps all instructions.
     changes = adoptions if constructor else (
         history[-1]["harness"]["version"] - history[0]["harness"]["version"]

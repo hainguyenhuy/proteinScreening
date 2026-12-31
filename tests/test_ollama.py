@@ -20,11 +20,11 @@ def test_model_from_env(tmp_path, monkeypatch, role):
         assert json["model"] == "example:8b"
         assert json["stream"] is False
         assert json["format"] == schema
-        assert json["options"]["num_predict"] == 300
+        assert "num_predict" not in json["options"]
         return SimpleNamespace(ok=True, json=lambda: {"message": {"content": '{"answer": 5}'}})
 
     monkeypatch.setattr(chat.http, "post", send)
-    result = chat.structured(role, "Example", {}, schema, llm.Trace(tmp_path / "trace"), 300)
+    result = chat.structured(role, "Example", {}, schema, llm.Trace(tmp_path / "trace"), None)
     assert result == {"answer": 5}
     assert llm.Chat("granite").mode == "granite"
     path.write_text("OLLAMA_MODEL=other:7b\n")
@@ -99,7 +99,7 @@ def test_cached_reads_and_last_step_survive_two_restarts(tmp_path, monkeypatch):
     }
     context = {"documents": [{**old, "document": {}}], "remaining": 0}
     schema = _selection(["T", "B"], ["E1"], False, False)
-    calls = iter([plan, dict(plan, goal="x" * 201), dict(plan, goal="Another action")])
+    calls = iter([plan, dict(plan, goal=""), dict(plan, goal="Another action")])
 
     def send(url, json, timeout):
         output = codec.dumps(next(calls))

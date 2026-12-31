@@ -83,21 +83,24 @@ what future observation would make you withdraw the edit.
 
 # WHAT TO RETURN
 
-Return only valid JSON matching the specified output format. Select exactly one value from each |-separated enumeration. Use empty arrays when applicable. Do not include Markdown, additional fields, or explanations outside the JSON object.
+Return a single JSON object. Use the current harness version in `base_version`. Summarize
+your reasoning in `assessment`. In `experience_used`, list up to three relevant lesson IDs
+from the supplied experience or use [].
 
-For example:
+If you find no defensible improvement, return `"edits": []`. This is a complete review.
+The current harness remains unchanged and the system skips your rerun. If both reviews
+return empty edits, the Chair finalizes this protein immediately.
+
 {
   "base_version": 1,
-  "assessment": "string",
-  "experience_used": ["lesson_id"],
-  "edits": [
-    {
-      "component": "prompt | guardrails | memory | skills | tool_guidance | scripts | plugins",
-      "instruction": "string"
-    }
-    ...
-
-  ]
+  "assessment": "Each claim reaches the target through a recorded path. Repeated observations are counted once.",
+  "experience_used": [],
+  "edits": []
 }
 
+When a change is warranted, include up to three distinct components in `edits`. Choose
+from `prompt`, `guardrails`, `memory`, `skills`, `tool_guidance`, `scripts` and `plugins`.
+Give a complete replacement instruction for each component. Omit unchanged instructions,
+case identifiers, private lesson text and expected answers. An example edit follows.
 
+    {"component": "skills", "instruction": "Trace each proposed activity back to the selected edges and document pages. Omit claims whose supporting records cannot be located."}

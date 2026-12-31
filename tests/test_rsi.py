@@ -8,11 +8,13 @@ from types import SimpleNamespace
 import pytest
 
 from screening import __main__ as cli
+from screening.adjudication import pool_observations, validate_report
 from screening.experience import publish, reviewer_view
+from screening.kg25_score import Vocabulary, evaluate
 from screening.llm import Chat
 from screening.pipeline import audit_rsi, initial_state, investigate
 from screening.prompts import RSI_PROMPTS
-from screening.reviewers import COMPONENTS, revise
+from screening.reviewers import revise, validate_decision
 from screening.score import extract
 from screening.storage import Target, save
 
@@ -86,6 +88,8 @@ def test_complete_comparison_feedback_and_next_observation(tmp_path, monkeypatch
 
         role = next(k for k, p in RSI_PROMPTS.items() if p == json["messages"][0]["content"])
         name = json["response_format"]["json_schema"]["name"]
+        assert "max_tokens" not in json
+        assert "maxLength" not in codec.dumps(json["response_format"])
         context = codec.loads(json["messages"][1]["content"])
         calls.append((role, name))
         assert released == (role == "reflector_rsi")
@@ -129,31 +133,36 @@ def test_complete_comparison_feedback_and_next_observation(tmp_path, monkeypatch
                 result = {
                     "base_version": context["base"]["harness"]["version"],
                     "experience_used": [],
-                    "assessment": "Check coverage.",
+                    "assessment": "A" * 507,
                     "edits": [
                         {
                             "component": "skills" if role == "bio_rsi" else "prompt",
-                            "instruction": f"Audit {role} coverage in cycle {len(calls)}.",
+                            "instruction": (
+                                f"Audit evidence coverage in cycle {len(calls)}. "
+                                + "Check context. " * 50
+                            ),
                         }
                     ],
                 }
-        elif name == "Composition":
+        elif name == "ChairDecision":
+            assert not context["activities"]
             assert list(context["trials"]) == ["base", "bio", "graph"]
             for trial in context["trials"].values():
                 assert {"harness", "trajectory", "local_graph", "prediction"} <= trial.keys()
+            base, bio, graph = harnesses[-3:]
             result = {
-                "assessment": {key: "Checked." for key in context["trials"]},
-                "experience_used": [],
-                "reason": "Combine.",
-                "composition": {
-                    **dict.fromkeys(COMPONENTS, "base"),
-                    "prompt": "graph",
-                    "skills": "bio",
+                "next_harness": {
+                    **base,
+                    "version": context["next_version"],
+                    "prompt": graph["prompt"],
+                    "skills": bio["skills"],
                 },
+                "prediction": {"functions": [], "pairs": [], "conclusion": "Insufficient."},
             }
         else:
             assert name == "Reflection" and "held out answer" in str(context["ground_truth"])
-            assert len(context["runs"]) == 7
+            assert len(context["runs"]) == 6
+            assert len(context["decisions"]) == len(context["evidence_maps"]) == 2
             result = {"changes": [LESSON]}
         return SimpleNamespace(
             ok=True,
@@ -164,7 +173,7 @@ def test_complete_comparison_feedback_and_next_observation(tmp_path, monkeypatch
 
     monkeypatch.setattr(chat.http, "post", reply)
     report = investigate(TARGET, ExampleGraph(), chat, folder, library, rounds=2, feedback=release)
-    assert report["functions"] == [] and len(harnesses) == 7
+    assert report["functions"] == [] and len(harnesses) == 6
     assert [name for _, name in calls] == (
         [
             "Select",
@@ -177,29 +186,247 @@ def test_complete_comparison_feedback_and_next_observation(tmp_path, monkeypatch
             "Construct",
             "Select",
             "Construct",
-            "Composition",
+            "ChairDecision",
         ]
         * 2
-        + ["Select", "Construct", "Reflection"]
+        + ["Reflection"]
     )
     for start in [0, 3]:
-        base, bio, graph, adopted = harnesses[start : start + 4]
+        base, bio, graph = harnesses[start : start + 3]
+        adopted = read(folder / f"H{start // 3 + 2}.json")
         assert bio["prompt"] == base["prompt"] and graph["skills"] == base["skills"]
         assert adopted["skills"] == bio["skills"] and adopted["prompt"] == graph["prompt"]
+    proposal = read(folder / "round-1" / "bio" / "proposal.json")
+    assert proposal["assessment"] == "A" * 507
+    assert harnesses[3] == read(folder / "H2.json")
+    assert len(adopted["skills"]) > 650
     state = read(library)
-    assert state["harness"] == harnesses[-1]
+    assert state["harness"] == adopted == read(folder / "chair.json")["next_harness"]
     assert state["entries"][0]["lesson"] == LESSON["lesson"]
     assert "held out" not in str(state) and "Private rationale" not in str(state)
-    assert audit_rsi(folder)[0]["constructor_runs"] == 7
+    assert audit_rsi(folder)[0]["constructor_runs"] == 6
 
     released = False
     second = tmp_path / "task-002"
     investigate(TARGET, ExampleGraph(), chat, second, library, rounds=1)
-    assert harnesses[7] == harnesses[6] and read(library) == state
+    assert harnesses[6] == adopted and read(library) == state
     assert not audit_rsi(second)[0]["feedback"]
     save(folder / "round-1" / "graph" / "local_graph.json", {})
     with pytest.raises(ValueError, match="Changed local_graph"):
         audit_rsi(folder)
+
+
+def test_chair_merges_one_component_and_freezes_cross_trial_functions(tmp_path, monkeypatch):
+    folder, library = tmp_path / "task-001", tmp_path / "experience.json"
+    chat = Chat("granite")
+    chat.windows["granite"] = 131072
+    labels = iter(["weak activity", "first activity", "second activity"])
+    merged = "Check chain attribution and trace each claim to an observation."
+    feedback = {**FEEDBACK, "studies": {"protein_id": TARGET.accession, "moonprot_id": 7}}
+
+    def reply(url, json, timeout):
+        import json as codec
+
+        name = json["response_format"]["json_schema"]["name"]
+        context = codec.loads(json["messages"][1]["content"])
+        if name == "Select":
+            result = {
+                "goal": "Inspect target",
+                "nodes": [{"node_id": "T", "offset": 0}],
+                "edges": ["E1"],
+                "expand": [],
+            }
+        elif name == "Construct":
+            label = next(labels)
+            assert context["harness"]["skills"] != merged
+            function = {
+                "id": "F1",
+                "activity": label,
+                "context": "unknown",
+                "support": "indirect",
+                "evidence": ["E1"],
+                "against": ["D1"],
+                "rationale": "Trial rationale",
+            }
+            result = {
+                "functions": [function],
+                "pairs": [],
+                "conclusion": "Trial conclusion",
+                "new_nodes": [],
+                "new_edges": [],
+            }
+        elif name == "Proposal":
+            bio = json["messages"][0]["content"] == RSI_PROMPTS["bio_rsi"]
+            result = {
+                "base_version": 1,
+                "experience_used": [],
+                "assessment": "Improve evidence checks.",
+                "edits": [
+                    {
+                        "component": "skills",
+                        "instruction": "Check chain attribution." if bio else "Trace claims.",
+                    }
+                ],
+            }
+        elif name == "ChairDecision":
+            result = {
+                "next_harness": {**initial_state()["harness"], "version": 2, "skills": merged},
+                "prediction": {
+                    "functions": [
+                        {
+                            "id": fid,
+                            "activity": label,
+                            "support": support,
+                            "context": "unknown",
+                            "evidence": ["E1"],
+                            "against": ["D1"],
+                            "rationale": "Limited evidence.",
+                        }
+                        for fid, label, support in (
+                            ("F1", "first activity", "indirect"),
+                            ("F2", "second activity", "tentative"),
+                        )
+                    ],
+                    "pairs": [
+                        {
+                            "function_ids": ["F2", "F1"],
+                            "status": "candidate",
+                            "reason": "Distinct claims.",
+                        }
+                    ],
+                    "conclusion": "Combined conclusion",
+                },
+            }
+        else:
+            assert name == "Reflection"
+            assert "Combined conclusion" in str(context["final_prediction"])
+            assert "weak activity" not in str(context["final_prediction"])
+            result = {"changes": []}
+        return SimpleNamespace(
+            ok=True,
+            json=lambda: {
+                "choices": [{"message": {"content": codec.dumps(result)}, "finish_reason": "stop"}]
+            },
+        )
+
+    monkeypatch.setattr(chat.http, "post", reply)
+    report = investigate(
+        TARGET, ExampleGraph(), chat, folder, library, rounds=1, feedback=lambda: feedback
+    )
+    decision = read(folder / "chair.json")
+    assert set(decision) == {"next_harness", "prediction"}
+    assert decision == read(folder / "round-1" / "chair.json")
+    assert decision["next_harness"] == read(folder / "H2.json") == read(library)["harness"]
+    assert decision["next_harness"]["skills"] == merged
+    assert decision["prediction"] == report == read(folder / "report.json")
+    first, second = report["functions"]
+    assert all("source" not in f and "disposition" not in f for f in report["functions"])
+    assert [first["support"], second["support"]] == ["indirect", "tentative"]
+    assert first["evidence"] == ["E1"] and second["against"] == ["D1"]
+    assert report["pairs"][0]["function_ids"] == ["F2", "F1"]
+    graph = read(folder / "local_graph.json")
+    assert {e["id"] for e in graph["edges"]} == {"E1", "P1", "P2"}
+    assert read(folder / "round-1" / "evidence_map.json") == {
+        name: {"E1": "E1", "D1": "D1"} for name in ("base", "bio", "graph")
+    }
+    assert "weak activity" not in str(graph)
+    assert audit_rsi(folder)[0]["functions"] == 2
+    task = {"task": 1, "accession": TARGET.accession, "moonprot_id": 7}
+    assert extract(tmp_path, task)["prediction"] == "first activity second activity"
+    terms = {"GO:0000001": "first activity", "GO:0000002": "second activity"}
+    kg = SimpleNamespace(sequence=lambda _: TARGET.sequence, molecular_functions=lambda _: terms)
+    assert evaluate(folder, task, kg, Vocabulary(terms))["kg25_accuracy"] == 1
+    decision["prediction"]["functions"][0]["evidence"] = ["E99"]
+    save(folder / "chair.json", decision)
+    with pytest.raises(ValueError, match="Final Chair decision mismatch"):
+        audit_rsi(folder)
+
+
+def test_chair_rejects_private_text_and_source_shortcuts():
+    base = initial_state()["harness"]
+    for text in ("bio", "graph", "base", TARGET.accession, LESSON["lesson"], " "):
+        decision = {
+            "next_harness": {**base, "version": 2, "skills": text},
+            "prediction": {"functions": [], "pairs": [], "conclusion": "Insufficient."},
+        }
+        with pytest.raises(ValueError):
+            validate_decision(base, {}, decision, TARGET, {"entries": [LESSON]})
+
+
+def test_chair_can_combine_evidence_across_trials_without_attribution():
+    def trial(source, target, label):
+        edge = {
+            "id": "E1",
+            "source": source,
+            "target": target,
+            "type": "STRING",
+            "origin": "global",
+        }
+        function = {"activity": label, "evidence": ["E1"], "against": ["D1"], "support": "indirect"}
+        return {
+            "local_graph": {"target": "T", "nodes": [], "edges": [edge]},
+            "trajectory": [{"action": "read_document", "id": "D1", "node_id": "T", "offset": 0}],
+            "prediction": {"functions": [function]},
+        }
+
+    pool = pool_observations(
+        {
+            "base": trial("T", "A", "one activity"),
+            "bio": trial("A", "T", "One activity"),
+            "graph": trial("T", "B", "one activity"),
+        }
+    )
+    assert pool["activities"] == {
+        "one activity": {"evidence": ["E1", "E2"], "against": ["D1"], "indirect": ["E1", "E2"]}
+    }
+    assert pool["evidence_map"]["graph"]["E1"] == "E2"
+    validate_report(
+        pool,
+        {
+            "functions": [
+                {
+                    "id": "F1",
+                    "activity": "one activity",
+                    "support": "indirect",
+                    "evidence": ["E1", "E2"],
+                    "against": ["D1"],
+                }
+            ],
+            "pairs": [],
+            "conclusion": "Combined.",
+        },
+    )
+
+
+def test_chair_reports_only_selected_activities_and_grounded_evidence():
+    pool = {
+        "activities": {
+            "activity": {"evidence": ["E1", "D2"], "against": ["D1"], "indirect": ["E1"]},
+            "other": {"evidence": ["E2"], "against": [], "indirect": []},
+        }
+    }
+    claim = {
+        "id": "F1",
+        "activity": "activity",
+        "support": "indirect",
+        "evidence": ["E1", "D2"],
+        "against": ["D1"],
+    }
+    prediction = {"functions": [claim], "pairs": [], "conclusion": "Reviewed."}
+    validate_report(pool, prediction)
+    for changes in (
+        {"activity": "invented"},
+        {"evidence": ["E2"]},
+        {"evidence": ["D2"]},
+        {"evidence": ["E1", "E1"]},
+        {"against": ["D2"]},
+    ):
+        with pytest.raises(ValueError):
+            validate_report(pool, dict(prediction, functions=[{**claim, **changes}]))
+    with pytest.raises(ValueError, match="at most once"):
+        validate_report(pool, dict(prediction, functions=[claim, dict(claim, id="F2")]))
+    with pytest.raises(ValueError, match="Pair must cite"):
+        validate_report(pool, dict(prediction, pairs=[{"function_ids": ["F1", "F2"]}]))
 
 
 def test_independent_observations_leakage_and_retirement():

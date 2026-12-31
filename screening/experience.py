@@ -38,13 +38,13 @@ def reviewer_view(state):
 
 
 def change_schema(view, runs):
-    common = {"run": one(runs), "justification": string(320)}
+    common = {"run": one(runs), "justification": string()}
     add = keyed(
         {
             "action": {"const": "add"},
             **common,
             "domain": one(DOMAINS),
-            **{key: string(200) for key in TEXT},
+            **{key: string() for key in TEXT},
         }
     )
     variants = [add]
@@ -186,8 +186,10 @@ def reflect(chat, log, directory, state, history, target, feedback, reference):
     studies = feedback.get("studies") or {}
     context = {
         "runs": runs,
-        "decisions": [r["chair_decision"] for r in history[:-1]],
-        "final_prediction": history[-1]["prediction"],
+        "proposals": [r["proposals"] for r in history if "proposals" in r],
+        "final_prediction": history[-1].get("chair_decision", history[-1])["prediction"],
+        "decisions": [r["chair_decision"] for r in history if "chair_decision" in r],
+        "evidence_maps": [r["evidence_map"] for r in history if "evidence_map" in r],
         "ground_truth": feedback.get("functions", []),
         "studies": {
             "papers": [
@@ -204,7 +206,7 @@ def reflect(chat, log, directory, state, history, target, feedback, reference):
         shared_records(context),
         change_schema(view, runs),
         log,
-        1800,
+        None,
     )
     save(directory / "reflection.json", response)
     return publish(state, response["changes"], target, feedback, reference, log)

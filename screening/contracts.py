@@ -8,8 +8,12 @@ def literal(value):
     return {"const": value}
 
 
-def string(size=160):
-    return {"type": "string", "minLength": 1, "maxLength": size}
+def string(size=None):
+    """RSI text is unbounded. Archived standalone schemas specify their own caps."""
+    field = {"type": "string", "minLength": 1}
+    if size is not None:
+        field["maxLength"] = size
+    return field
 
 
 def one(values):

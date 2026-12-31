@@ -85,7 +85,7 @@ def _selection(nodes, edges, first, expand):
     page = keyed({**node, "kind": one(KINDS)})
     return keyed(
         {
-            "goal": string(200),
+            "goal": string(),
             "edges": ids(edges, 6, int(first)),
             "nodes": items(keyed(node), 3, int(first)),
             "expand": items(page, 2) if expand else {"const": []},
@@ -119,6 +119,22 @@ def _check_selection(target, plan, visible, selected, documents):
     return edges
 
 
+def pair_schema(functions):
+    """A pair references two activities from the same output."""
+    if len(functions) < 2:
+        return {"const": []}
+    return items(
+        keyed(
+            {
+                "function_ids": items(one(functions), 2, 2),
+                "status": one(["supported", "candidate", "unresolved", "excluded"]),
+                "reason": string(),
+            }
+        ),
+        len(functions) * (len(functions) - 1) // 2,
+    )
+
+
 def _composition(nodes, evidence):
     functions = [f"F{i}" for i in range(1, 7)]
     extra = [f"N{i}" for i in range(1, 5)]
@@ -130,7 +146,7 @@ def _composition(nodes, evidence):
                 keyed(
                     {
                         "id": one(extra),
-                        "label": string(120),
+                        "label": string(),
                         "evidence": basis,
                     }
                 ),
@@ -141,9 +157,9 @@ def _composition(nodes, evidence):
                     {
                         "source": endpoints,
                         "target": endpoints,
-                        "relation": string(80),
+                        "relation": string(),
                         "evidence": basis,
-                        "rationale": string(180),
+                        "rationale": string(),
                     }
                 ),
                 6,
@@ -152,32 +168,23 @@ def _composition(nodes, evidence):
                 keyed(
                     {
                         "id": one(functions),
-                        "activity": string(220),
-                        "context": string(150),
+                        "activity": string(),
+                        "context": string(),
                         "support": one(["indirect", "tentative"]),
                         "evidence": basis,
                         "against": ids(evidence, 3),
-                        "rationale": string(240),
+                        "rationale": string(),
                     }
                 ),
                 6,
             ),
-            "pairs": items(
-                keyed(
-                    {
-                        "function_ids": items(one(functions), 2, 2),
-                        "status": one(["supported", "candidate", "unresolved", "excluded"]),
-                        "reason": string(145),
-                    }
-                ),
-                15,
-            ),
-            "conclusion": string(300),
+            "pairs": pair_schema(functions),
+            "conclusion": string(),
         }
     )
 
 
-def _assemble(target, originals, selected, documents, result):
+def assemble_graph(target, originals, selected, documents, result):
     """Rebuild all observations from selected records. Inferences never become evidence."""
     validate_prediction(result)
     nodes = [
@@ -281,7 +288,7 @@ def construct(chat, graph, harness, log, steps=3):
             },
             _selection(nodes, visible, step == 0, remaining),
             log,
-            750,
+            None,
             lambda p, view=visible, kept=selected: _check_selection(
                 target, p, view, kept, documents
             ),
@@ -312,10 +319,10 @@ def construct(chat, graph, harness, log, steps=3):
         {**context, "nodes": originals, "selected": list(selected.values())},
         _composition([n["id"] for n in originals], evidence),
         log,
-        3000,
-        lambda p: _assemble(target, originals, selected, documents, p),
+        None,
+        lambda p: assemble_graph(target, originals, selected, documents, p),
     )
-    local = _assemble(target, originals, selected, documents, result)
+    local = assemble_graph(target, originals, selected, documents, result)
     prediction = {k: result[k] for k in ("functions", "pairs", "conclusion")}
     record(
         "construct",
@@ -379,5 +386,5 @@ def validate_run(result):
         raise ValueError("Inconsistent Constructor delivery")
     response = {**construction, **prediction}
     check(_composition(nodes, [*selected, *(d["id"] for d in documents)]), response)
-    if result["local_graph"] != _assemble(target, originals, selected, documents, response):
+    if result["local_graph"] != assemble_graph(target, originals, selected, documents, response):
         raise ValueError("Local graph differs from trajectory")

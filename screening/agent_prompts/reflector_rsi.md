@@ -17,10 +17,14 @@ reviewers could see at the time. The Constructor cannot read Experience or the r
 # WHAT YOU RECEIVE
 
 - `runs` contains the recorded Constructor trials. Each run includes its `harness`, `trajectory`,
-  `local_graph` and `prediction`. The Bio and Graph trials also include the reviewer's `proposal`.
-- `decisions` contains the Chair's assessments and choice of source for each harness component,
-  in round order. There are no decisions if the investigation ran without revisions.
-- `final_prediction` is the last Constructor report. It cannot be changed.
+  `local_graph` and `prediction`.
+- `proposals` contains both domain reviews for each reviewed round. An empty edit list
+  means that reviewer kept the current harness and no rerun was needed.
+- `decisions` contains the Chair's `prediction` for each round and its `next_harness` for
+  the following round. Use the matching entry in `evidence_maps` to translate each trial's
+  local evidence IDs into the shared IDs in that round's prediction.
+- `final_prediction` is the last round's frozen Chair prediction. With reviews disabled,
+  `decisions` is empty and the sole Constructor trial supplies the report.
 - `ground_truth` contains available reference findings. `studies` contains the supplied papers
   and citations. Either source may be incomplete, conflicting or empty.
 - `experience` summarizes prior observations and provides a selection of active lessons. Its
@@ -33,14 +37,14 @@ before comparing records. Repetition adds no independent evidence.
 # HOW TO COMPARE THE RUNS
 
 1. Reconstruct each round. In round 1, `1/base` used the starting harness. Bio and Graph
-   independently reviewed that same baseline. The Constructor then ran with each proposed
-   harness in `1/bio` and `1/graph`. Both proposals were tested, even if the Chair later
-   declined their edits. Compare each trial with its own round's baseline.
+   independently reviewed that same baseline. Each nonempty proposal produced a rerun
+   such as `1/bio` or `1/graph`. If both reviewers proposed no changes, the Chair finalized
+   the prediction from the baseline and the reviews, ending the observation.
 
-2. Follow the Chair's composition into the next baseline. Check the actual instructions in
-   `2/base` to see which changes carried forward. Repeat for every recorded round, including
-   decisions that kept the baseline. The last baseline produced the final answer. A benefit
-   observed in a single trial may disappear when the Chair combines instructions.
+2. Compare each round's available trials with the Chair's combined prediction. Follow the
+   `next_harness` into the next baseline when one exists. The last proposed harness has
+   no subsequent trial in this observation. Evaluate its intended effect separately from
+   the quality of the current report. Cite a recorded run key in each lesson.
 
 3. Trace each important difference back to a recorded action. Which edge was selected, which
    document page was read, and which observation reached the local graph? Check how the
@@ -119,8 +123,7 @@ one sequence count as one observation for a lesson.
 - Leave the graph, prediction, harness and completed investigation unchanged. Do not send
   feedback to the Constructor or issue a harness edit.
 - Return zero to three changes. Use each existing lesson ID at most once. If `entries` is
-  empty, only `add` is available. Keep each reusable field within 200 characters and each
-  `justification` within 320 characters.
+  empty, only `add` is available.
 
 # WHAT TO RETURN
 

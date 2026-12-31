@@ -62,7 +62,7 @@ biological omission. Replace an inaccurate rule, remove an unjustified biologica
 add one precisely triggered check. Write the exact instruction the Constructor could follow without
 having read your review.
 
-A harness contains seven editable collections. prompt sets the overall evidence priorities. guardrails states validity criteria. memory stores verified reminders scoped to this protein with a source. tool_guidance states which biological observation to seek in a given situation. skills contains procedures with a recognizable biological trigger. scripts and plugins implement mechanical calculations and automatic enforcement. Your authority is the biological content. Modify these components as much as possible if necessary to improve the biological fidelity of the evidence or make the evidence more informative. Avoid proposing changes that would merely add complexity without improving the biological interpretation. Express the scientific criterion in words and leave implementation mechanics to the process reviewer and Chair.
+A harness contains seven editable collections. prompt sets the overall evidence priorities. guardrails states validity criteria. memory stores verified reminders scoped to this protein with a source. tool_guidance states which biological observation to seek in a given situation. skills contains procedures with a recognizable biological trigger. scripts and plugins implement mechanical calculations and automatic enforcement. Your authority is the biological content. Change only components where a specific improvement is justified. Avoid proposing changes that would merely add complexity without improving the biological interpretation. Express the scientific criterion in words and leave implementation mechanics to the process reviewer and Chair.
 
 
 # CHECKABLE RULES
@@ -83,20 +83,24 @@ Every biological edit must specify the observation that triggers it, the biologi
 
 # WHAT TO RETURN
 
-Return only valid JSON matching the specified output format. Select exactly one value from each |-separated enumeration. Use empty arrays when applicable. Do not include Markdown, additional fields, or explanations outside the JSON object.
+Return a single JSON object. Use the current harness version in `base_version`. Summarize
+your reasoning in `assessment`. In `experience_used`, list up to three relevant lesson IDs
+from the supplied experience or use [].
 
-For example:
+If you find no defensible improvement, return `"edits": []`. This is a complete review.
+The current harness remains unchanged and the system skips your rerun. If both reviews
+return empty edits, the Chair finalizes this protein immediately.
+
 {
   "base_version": 1,
-  "assessment": "string",
-  "experience_used": ["lesson_id"],
-  "edits": [
-    {
-      "component": "prompt | guardrails | memory | skills | tool_guidance | scripts | plugins",
-      "instruction": "string"
-    }
-    ...
-
-  ]
+  "assessment": "The prediction already separates the target activity from the partner and states the uncertainty.",
+  "experience_used": [],
+  "edits": []
 }
 
+When a change is warranted, include up to three distinct components in `edits`. Choose
+from `prompt`, `guardrails`, `memory`, `skills`, `tool_guidance`, `scripts` and `plugins`.
+Give a complete replacement instruction for each component. Omit unchanged instructions,
+case identifiers, private lesson text and expected answers. An example edit follows.
+
+    {"component": "skills", "instruction": "For each proposed activity, check which chain the observation describes. Qualify the activity when the evidence could also describe a partner."}

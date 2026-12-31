@@ -1,8 +1,10 @@
-"""Independent domain reviews and composition of the three tested harnesses."""
+"""Independent domain reviews, harness synthesis and final Chair adjudication."""
 
 import json
+import re
 from pathlib import Path
 
+from .adjudication import prediction_schema, validate_report
 from .constructor import graph_page
 from .contracts import ids, items, one, string
 from .evidence import shared_records
@@ -13,8 +15,6 @@ from .storage import save
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "harness" / "constructor"
 DOMAINS = ("bio", "graph")
-TRIALS = ("base", *DOMAINS)
-MAX_LENGTH = 650
 
 
 def validate_harness(harness):
@@ -24,7 +24,7 @@ def validate_harness(harness):
         raise ValueError("Invalid harness version")
     for key in COMPONENTS:
         text = harness[key]
-        if not isinstance(text, str) or not text.strip() or len(text) > MAX_LENGTH:
+        if not isinstance(text, str) or not text.strip():
             raise ValueError(f"Invalid text for {key}")
     return harness
 
@@ -40,6 +40,8 @@ def revise(base, proposal, target, experience):
     if proposal["base_version"] != base["version"]:
         raise ValueError("Stale proposal")
     result = dict(base)
+    if not proposal["edits"]:
+        return validate_harness(result)
     private = [e[field] for e in experience["entries"] for field in TEXT]
     for edit in proposal["edits"]:
         component, text = edit["component"], edit["instruction"].strip()
@@ -53,29 +55,20 @@ def revise(base, proposal, target, experience):
     return validate_harness(result)
 
 
-def compose(trials, decision):
-    """Only instructions actually exercised in this comparison can be adopted."""
-    base = trials["base"]["harness"]
-    result = {"version": base["version"] + 1}
-    for component in COMPONENTS:
-        source = decision["composition"][component]
-        result[component] = trials[source]["harness"][component]
-    return validate_harness(result)
-
-
 def _review(chat, graph, log, role, context, schema, validate=None):
     """Allow a reviewer to page through the global graph before deciding."""
     pages = []
-    for turn in range(3):
+    limit = 0 if context.get("final_only") else 2
+    for turn in range(limit + 1):
         inspect = keyed(
             {
                 "node_id": one(sorted(set(_visible_nodes(context, pages)))),
                 "kind": one(("STRING", "ProteinKG25")),
                 "offset": {"type": "integer", "minimum": 0, "maximum": 1000000},
-                "reason": string(180),
+                "reason": string(),
             }
         )
-        contract = {"anyOf": [schema, keyed({"inspect": inspect})]} if turn < 2 else schema
+        contract = {"anyOf": [schema, keyed({"inspect": inspect})]} if turn < limit else schema
 
         def check(reply):
             if "inspect" not in reply and validate:
@@ -83,11 +76,13 @@ def _review(chat, graph, log, role, context, schema, validate=None):
 
         answer = chat.structured(
             role + "_rsi",
-            "Composition" if role == "chair" else "Proposal",
-            shared_records({**context, "inspections": pages, "remaining_inspections": 2 - turn}),
+            "ChairDecision" if role == "chair" else "Proposal",
+            shared_records(
+                {**context, "inspections": pages, "remaining_inspections": limit - turn}
+            ),
             contract,
             log,
-            1800,
+            None,
             check,
         )
         if "inspect" not in answer:
@@ -113,18 +108,19 @@ def _visible_nodes(context, pages):
             yield edge["target"]
 
 
-def propose(chat, graph, log, domain, overview, base, experience, target, folder):
-    harness = base["harness"]
-    schema = keyed(
+def proposal_schema(harness, experience):
+    return keyed(
         {
             "base_version": {"const": harness["version"]},
-            "assessment": string(400),
+            "assessment": string(),
             "experience_used": ids([e["id"] for e in experience["entries"]], 3),
-            "edits": items(
-                keyed({"component": one(COMPONENTS), "instruction": string(MAX_LENGTH)}), 3, 1
-            ),
+            "edits": items(keyed({"component": one(COMPONENTS), "instruction": string()}), 3),
         }
     )
+
+
+def propose(chat, graph, log, domain, overview, base, experience, target, folder):
+    harness = base["harness"]
     context = {"global_graph": overview, "base": base, "experience": experience}
     proposal = _review(
         chat,
@@ -132,7 +128,7 @@ def propose(chat, graph, log, domain, overview, base, experience, target, folder
         log,
         domain,
         context,
-        schema,
+        proposal_schema(harness, experience),
         lambda item: revise(harness, item, target, experience),
     )
     candidate = revise(harness, proposal, target, experience)
@@ -141,21 +137,67 @@ def propose(chat, graph, log, domain, overview, base, experience, target, folder
     return {"proposal": proposal, "harness": candidate}
 
 
-def chair(chat, graph, log, overview, trials, experience, folder):
-    schema = keyed(
-        {
-            "assessment": keyed({name: string(300) for name in TRIALS}),
-            "experience_used": ids([e["id"] for e in experience["entries"]], 3),
-            "composition": keyed({key: one(TRIALS) for key in COMPONENTS}),
-            "reason": string(380),
-        }
+def chair_schema(base, pool, *, final_only=False):
+    if final_only:
+        return keyed({"prediction": prediction_schema(pool)})
+    harness = keyed(
+        {"version": {"const": base["version"] + 1}, **{k: string() for k in COMPONENTS}}
     )
-    context = {"global_graph": overview, "trials": trials, "experience": experience}
-    decision = _review(chat, graph, log, "chair", context, schema)
-    adopted = compose(trials, decision)
+    return keyed({"next_harness": harness, "prediction": prediction_schema(pool)})
+
+
+def validate_decision(base, pool, decision, target, experience, *, final_only=False):
+    """Keep the reusable harness separate from case-specific claims and private lessons."""
+    harness = validate_harness(decision["next_harness"])
+    if final_only:
+        if harness != base:
+            raise ValueError("An observation without proposed edits must retain its harness")
+    elif harness["version"] != base["version"] + 1:
+        raise ValueError("Use the next harness version")
+    private = [e[field] for e in experience["entries"] for field in TEXT]
+    for key in COMPONENTS:
+        text = harness[key]
+        if text != base[key]:
+            if text.strip().casefold() in ("base", "bio", "graph"):
+                raise ValueError(f"Write the complete instruction for {key}")
+            check_general(text, target, private)
+    validate_report(pool, decision["prediction"])
+    if re.search(r"\b(?:base|bio|graph):[FEDN]\d+\b", json.dumps(decision), re.IGNORECASE):
+        raise ValueError("Cite shared evidence IDs and omit trial attribution")
+
+
+def chair(chat, graph, log, overview, trials, pool, experience, target, folder, proposals):
     base = trials["base"]["harness"]
-    changed = [key for key in COMPONENTS if adopted[key] != base[key]]
-    decision["decision"] = "ADOPT" if changed else "KEEP_BASE"
+    final_only = not any(proposal["edits"] for proposal in proposals.values())
+    context = {
+        "global_graph": overview,
+        "trials": trials,
+        "proposals": proposals,
+        "final_only": final_only,
+        "activities": pool["activities"],
+        "evidence_map": pool["evidence_map"],
+        "experience": experience,
+    }
+    if not final_only:
+        context["next_version"] = base["version"] + 1
+
+    def resolve(reply):
+        # Keep the saved decision format stable without asking the Chair to rewrite the harness.
+        decision = {"next_harness": base, **reply} if final_only else reply
+        validate_decision(base, pool, decision, target, experience, final_only=final_only)
+        return decision
+
+    reply = _review(
+        chat,
+        graph,
+        log,
+        "chair",
+        context,
+        chair_schema(base, pool, final_only=final_only),
+        resolve,
+    )
+    decision = resolve(reply)
     save(folder / "chair.json", decision)
-    log("adopt", decision=decision, version=adopted["version"], changed=changed)
-    return decision, adopted
+    save(folder / "evidence_map.json", pool["evidence_map"])
+    log("chair_decision", decision=decision)
+    return decision

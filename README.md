@@ -100,7 +100,16 @@ python -m screening audit runs/labeled
 
 FASTA headers are discarded. Uncatalogued sequences require a unique exact hit in the cached STRING files. JSON targets can specify a taxon and accession. The labeled CLI requires resolved references and indexed studies. The manifest workflow uses `screening.cohort` and `screening.experiment` with the same graph reader.
 
-Each revision runs the base Constructor, obtains independent Bio and Graph proposals, applies both to fresh trials, and submits all three harnesses, trajectories, predictions and local graphs to the Chair. The Chair selects tested instructions per component. All seven components are declarative, including scripts and plugins. A final Constructor run uses the adopted harness. Each observation saves its graph overview, actions, trials, harnesses, report and final local graph. `--rounds k` produces 3k+1 Constructor trials.
+Each round starts with one Constructor run. Bio and Graph independently review it and may each propose zero to three edits. Only a nonempty proposal triggers a Constructor rerun. The Chair combines both reviews and all available trials into one decision in `round-i/chair.json`. The saved decision has two fields.
+
+- `prediction` gives the current protein's functions, pairs and conclusion. Each function cites shared edge and document IDs. Repeated observations count once. The separate `round-i/evidence_map.json` links the original trial records to those IDs.
+- `next_harness` contains all seven instructions for the following round. The Chair can combine improvements within any component. The last proposed harness carries forward to the next labeled observation.
+
+The observation's `chair.json` is the last round's decision. Its `prediction` becomes `report.json` for scoring and reflection. The corresponding `local_graph.json` contains the pooled observations and accepted functions. Each trial's complete graph stays in its round directory.
+
+`--rounds k` sets the maximum number of review rounds per protein. If both reviewers return `"edits": []`, the Chair finalizes the prediction immediately. The system preserves the current harness and version, skips any remaining rounds, completes scoring and reflection for labeled data, and moves to the next protein. With `--rounds 0`, only the baseline Constructor runs.
+
+`complete.json` records the configured `round_limit`, actual `passes`, rounds with proposed changes in `revisions`, actual `constructor_runs` and `stop_reason` (`no_edits`, `round_limit` or `baseline_only`).
 
 Only after freezing the report does the Reflector see feedback. The library retains lesson evidence across observations, counts one vote per distinct sequence and supports challenges and retirement. Reviewers receive recent and well-supported active guidance. The Constructor receives only its harness and graph evidence. Labeled runs carry the adopted harness and library forward. Unlabeled predictions leave both unchanged.
 

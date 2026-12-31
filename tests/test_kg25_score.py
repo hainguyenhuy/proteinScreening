@@ -7,10 +7,12 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from screening import cohort, experiment, kg25_score, proteinkg
 from screening.cohort import read
 from screening.kg25_score import Vocabulary, compare, summarize
+from screening.pipeline import audit_rsi
 from screening.storage import Target, save
 
 TERMS = {
@@ -97,6 +99,7 @@ class Chat:
 
     def __init__(self):
         self.calls = []
+        self.editing_domain = None
 
     def structured(self, role, name, context, schema, log, budget, validate=None):
         self.calls.append(name)
@@ -107,6 +110,31 @@ class Chat:
             assert len(context["ground_truth"]) == 2
             return {"changes": []}
         assert "held out" not in json.dumps(context)
+        if name in ("Proposal", "ChairDecision"):
+            if name == "Proposal":
+                version = context["base"]["harness"]["version"]
+                edit = {"component": "skills", "instruction": "Trace each activity to a record."}
+                change = version == 1 and role == f"{self.editing_domain}_rsi"
+                result = {
+                    "base_version": version,
+                    "assessment": "Improve tracing." if change else "No change needed.",
+                    "experience_used": [],
+                    "edits": [edit] if change else [],
+                }
+            else:
+                assert set(context["proposals"]) == {"bio", "graph"}
+                trials = context["trials"]
+                result = {"prediction": {"functions": [], "pairs": [], "conclusion": "Abstain."}}
+                if context["final_only"]:
+                    assert list(trials) == ["base"]
+                    assert context["remaining_inspections"] == 0
+                    assert schema["required"] == ["prediction"]
+                else:
+                    assert list(trials) == ["base", self.editing_domain]
+                    result["next_harness"] = trials[self.editing_domain]["harness"]
+            Draft202012Validator(schema).validate(result)
+            validate(result)
+            return result
         if name == "Select":
             return {
                 "goal": "inspect",
@@ -174,6 +202,47 @@ def cohort_run(tmp_path, monkeypatch):
     for module in (experiment, cohort):
         monkeypatch.setattr(module, "lookup", lambda db, target, mid: Graph(mid))
     return chat
+
+
+@pytest.mark.parametrize("editing_domain", [None, "bio", "graph"])
+def test_empty_reviews_finalize_and_advance_to_next_protein(tmp_path, cohort_run, editing_domain):
+    root = tmp_path / "run"
+    root.mkdir()
+    cohort_run.editing_domain = editing_domain
+    experiment.run(None, root, 3, proteins=2)
+    baseline = ["Select", "Construct"]
+    reviews = ["Proposal", "Proposal"]
+    finish = baseline + reviews + ["ChairDecision", "Reflection"]
+    first = baseline + reviews + baseline + ["ChairDecision"] if editing_domain else []
+    assert cohort_run.calls == first + finish * 2
+    assert read(root / "kg25_metrics.json")["scored"] == 2
+    assert read(root / "kg25_metrics.json")["abstentions"] == 2
+    reports = audit_rsi(root)
+    assert [r["constructor_runs"] for r in reports] == [3 if editing_domain else 1, 1]
+    for index in (1, 2):
+        folder = root / f"task-{index:03d}"
+        last = 2 if editing_domain and index == 1 else 1
+        complete = read(folder / "complete.json")
+        assert complete["round_limit"] == 3 and complete["stop_reason"] == "no_edits"
+        assert complete["passes"] == last and complete["revisions"] == last - 1
+        assert not (folder / f"round-{last + 1}").exists()
+        assert not (folder / f"H{last + 1}.json").exists()
+        for domain in ("bio", "graph"):
+            branch = folder / f"round-{last}" / domain
+            assert read(branch / "proposal.json")["edits"] == []
+            assert not (branch / "trajectory.json").exists()
+        harness = read(folder / f"H{last}.json")
+        assert harness["version"] == (2 if editing_domain else 1)
+        assert read(folder / "chair.json")["next_harness"] == harness
+        assert read(folder / "experience_after.json")["harness"] == harness
+        assert read(folder / "report.json")["conclusion"] == "Abstain."
+    assert (
+        read(root / "task-002" / "H1.json")
+        == read(root / "task-001" / "chair.json")["next_harness"]
+    )
+    cohort_run.calls.clear()
+    experiment.run(None, root, 3, proteins=2)
+    assert not cohort_run.calls
 
 
 def test_command_resume_and_rescore(tmp_path, monkeypatch, cohort_run):

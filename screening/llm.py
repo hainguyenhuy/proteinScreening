@@ -312,7 +312,7 @@ class Chat:
             "format": json["response_format"]["json_schema"]["schema"],
             "options": {
                 "num_ctx": self.windows[backend],
-                "num_predict": json["max_tokens"],
+                **({"num_predict": json["max_tokens"]} if "max_tokens" in json else {}),
                 "temperature": json["temperature"],
                 "seed": json["seed"],
             },
@@ -450,7 +450,7 @@ class Chat:
         raise RuntimeError(f"{role} returned invalid {kind.__name__} twice, see trace")
 
     def structured(self, role, name, context, schema, log, budget, validate=None):
-        """Constrain the wire format independently of each verbatim role prompt."""
+        """Validate structured responses. A None budget leaves output length to the backend."""
         from jsonschema import Draft202012Validator
 
         from .prompts import ALL_PROMPTS as PROMPTS
@@ -477,7 +477,7 @@ class Chat:
             {"role": "system", "content": mission},
             {"role": "user", "content": compact(context)},
         ]
-        if not self.fits(role, mission, context, budget):
+        if not self.fits(role, mission, context, budget or 0):
             raise ValueError(f"{role} {name} exceeds context window")
         for attempt in range(5):
             log(
@@ -500,7 +500,7 @@ class Chat:
                     "seed": 42 + attempt,
                     "messages": messages,
                     "chat_template_kwargs": {"enable_thinking": False},
-                    "max_tokens": budget,
+                    **({"max_tokens": budget} if budget is not None else {}),
                     "response_format": {
                         "type": "json_schema",
                         "json_schema": {"name": name, "schema": schema},

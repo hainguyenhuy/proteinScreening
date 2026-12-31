@@ -1,8 +1,11 @@
-"""One read-only global graph per observation and three independent trials per revision."""
+"""Run one baseline per round and rerun only the proposed harness changes."""
 
 import json
 from pathlib import Path
 
+from jsonschema import Draft202012Validator
+
+from .adjudication import pool_observations, reviewed_graph
 from .constructor import construct, graph_overview, validate_run
 from .experience import publish, reflect, reviewer_view
 from .llm import Trace
@@ -10,10 +13,12 @@ from .reviewers import (
     DOMAINS,
     TEMPLATE,
     chair,
-    compose,
+    chair_schema,
     load_harness,
+    proposal_schema,
     propose,
     revise,
+    validate_decision,
     validate_harness,
 )
 from .storage import Target, save
@@ -45,6 +50,21 @@ def _run(chat, graph, harness, log, steps, branch, folder):
     return {"harness": harness, **result}
 
 
+def _round_summary(history, limit):
+    revisions = sum(bool(row.get("candidates")) for row in history)
+    stop_reason = "baseline_only"
+    if limit:
+        stop_reason = "round_limit" if history[-1].get("candidates") else "no_edits"
+    return {
+        "round_limit": limit,
+        "passes": len(history),
+        "revisions": revisions,
+        "constructor_runs": sum(1 + len(row.get("candidates", {})) for row in history),
+        "report_source": "chair" if limit else "constructor",
+        "stop_reason": stop_reason,
+    }
+
+
 def investigate(
     target,
     graph,
@@ -57,7 +77,7 @@ def investigate(
     harness_dir=TEMPLATE,
     reference=None,
 ):
-    """Run k reviews, freeze the final Constructor result and only then release feedback."""
+    """Freeze the current prediction and carry the next harness forward separately."""
     if rounds < 0 or steps < 1:
         raise ValueError("Invalid review or selection count")
     directory, library = Path(directory), Path(library)
@@ -74,13 +94,13 @@ def investigate(
     save(directory / "global_graph.json", overview)
     save(directory / "H1.json", harness)
     history = []
-    for index in range(1, rounds + 2):
+    for index in range(1, max(1, rounds) + 1):
         log.round = index
         log.actions = {}
         folder = directory / f"round-{index}"
         base = _run(chat, graph, harness, log, steps, "base", folder / "base")
         current = dict(base)
-        if index <= rounds:
+        if rounds:
             # Both domains finish their proposals on the very same baseline
             # before either can see any candidate result.
             plans = {
@@ -89,20 +109,39 @@ def investigate(
                 )
                 for domain in DOMAINS
             }
-            candidates = {}
-            for domain, plan in plans.items():
-                trial = _run(chat, graph, plan["harness"], log, steps, domain, folder / domain)
-                candidates[domain] = {"proposal": plan["proposal"], **trial}
-            decision, harness = chair(
-                chat, graph, log, overview, {"base": base, **candidates}, experience, folder
+            proposals = {domain: plan["proposal"] for domain, plan in plans.items()}
+            candidates = {
+                domain: _run(chat, graph, plan["harness"], log, steps, domain, folder / domain)
+                for domain, plan in plans.items()
+                if plan["proposal"]["edits"]
+            }
+            trials = {"base": base, **candidates}
+            pool = pool_observations(trials)
+            decision = chair(
+                chat, graph, log, overview, trials, pool, experience, target, folder, proposals
             )
-            current.update(candidates=candidates, chair_decision=decision, adopted_harness=harness)
-            save(directory / f"H{index + 1}.json", harness)
+            harness = decision["next_harness"]
+            current.update(
+                proposals=proposals,
+                candidates=candidates,
+                chair_decision=decision,
+                evidence_map=pool["evidence_map"],
+            )
+            if candidates:
+                save(directory / f"H{index + 1}.json", harness)
+            report = decision["prediction"]
+            local_graph = reviewed_graph(pool, report)
+        else:
+            report, local_graph = base["prediction"], base["local_graph"]
         history.append(current)
         save(directory / "investigation.json", history)
+        if rounds and not current["candidates"]:
+            log("early_stop", reason="no_edits")
+            break
 
-    report = history[-1]["prediction"]
-    save(directory / "local_graph.json", history[-1]["local_graph"])
+    if rounds:
+        save(directory / "chair.json", history[-1]["chair_decision"])
+    save(directory / "local_graph.json", local_graph)
     save(directory / "report.json", report)
     log("report_final", report=report)
     after = prior
@@ -123,9 +162,7 @@ def investigate(
         directory / "complete.json",
         {
             "protocol": PROTOCOL,
-            "passes": len(history),
-            "revisions": rounds,
-            "constructor_runs": 3 * rounds + 1,
+            **_round_summary(history, rounds),
             "feedback": feedback is not None,
             "reference": reference or directory.name,
         },
@@ -138,6 +175,41 @@ def _check(condition, message):
         raise ValueError(message)
 
 
+def _audit_chair(base, pool, decision, target, experience, final_only):
+    schema = chair_schema(base, pool)
+    if final_only:
+        schema["properties"]["next_harness"] = {"const": base}
+    error = next(Draft202012Validator(schema).iter_errors(decision), None)
+    if error:
+        raise ValueError(f"Invalid Chair decision: {error.message}")
+    validate_decision(base, pool, decision, target, experience, final_only=final_only)
+
+
+def _audit_rounds(complete, history):
+    """Return the number of completed Chair reviews, including a final no-edit review."""
+    _check(history and len(history) == complete["passes"], "Unexpected round count")
+    if "round_limit" in complete:
+        limit = complete["round_limit"]
+        _check(0 <= limit and len(history) <= max(1, limit), "Invalid round limit")
+        expected = _round_summary(history, limit)
+        _check(
+            all(complete.get(k) == value for k, value in expected.items())
+            and (len(history) >= limit or expected["stop_reason"] == "no_edits"),
+            "Inconsistent review counts or early stop",
+        )
+        return len(history) if limit else 0
+    # Older runs always reran both domains and some ended with an extra baseline.
+    rounds = complete["revisions"]
+    archived = "report_source" not in complete
+    _check(
+        len(history) == (rounds + 1 if archived else max(1, rounds))
+        and complete["constructor_runs"] == (3 * rounds + 1 if archived else max(1, 3 * rounds))
+        and (archived or complete["report_source"] == ("chair" if rounds else "constructor")),
+        "Unexpected trial count",
+    )
+    return rounds
+
+
 def _audit_observation(path):
     """Rebuild the trial outputs, proposed edits, composition and published memory offline."""
     complete = _read(path / "complete.json")
@@ -145,15 +217,21 @@ def _audit_observation(path):
     target = Target.model_validate(_read(path / "target.json"))
     experience = reviewer_view(state)
     history = _read(path / "investigation.json")
-    _check(
-        complete["protocol"] == state["protocol"] == PROTOCOL
-        and len(history) == complete["revisions"] + 1 == complete["passes"]
-        and 3 * complete["revisions"] + 1 == complete["constructor_runs"],
-        "Unexpected protocol or trial count",
-    )
+    rounds = _audit_rounds(complete, history)
+    archived = "report_source" not in complete
+    _check(complete["protocol"] == state["protocol"] == PROTOCOL, "Unexpected protocol")
     events = [json.loads(line) for line in (path / "events.jsonl").read_text().splitlines()]
     names = [row["event"] for row in events]
     freeze = names.index("report_final")
+    decisions = [row for row in events[:freeze] if row["event"] == "chair_decision"]
+    if not archived:
+        _check(len(decisions) == rounds, "Unexpected Chair decision count")
+    if "round_limit" in complete:
+        stops = [
+            (row["round"], row["reason"]) for row in events[:freeze] if row["event"] == "early_stop"
+        ]
+        expected = [(rounds, "no_edits")] if complete["stop_reason"] == "no_edits" else []
+        _check(stops == expected, "Early stop differs from log")
     _check(names.count("report_final") == 1, "Multiple predictions frozen")
     _check(("feedback_released" in names) == complete["feedback"], "Unexpected feedback")
     release = names.index("feedback_released") if complete["feedback"] else len(events)
@@ -186,10 +264,23 @@ def _audit_observation(path):
         folder = path / f"round-{index}"
         _check(base["harness"] == _read(path / f"H{index}.json") == harness, "Stale harness")
         trials = {"base": base, **base.get("candidates", {})}
-        _check(
-            list(trials) == (["base", *DOMAINS] if index < len(history) else ["base"]),
-            "Missing or unexpected rerun",
-        )
+        reruns = []
+        if index <= rounds:
+            proposals = {d: _read(folder / d / "proposal.json") for d in DOMAINS}
+            if "round_limit" in complete:
+                logged = {
+                    e["domain"]: e["proposal"]
+                    for e in events[:freeze]
+                    if e["event"] == "proposal" and e["round"] == index
+                }
+                _check(proposals == base["proposals"] == logged, "Reviewer proposal mismatch")
+            validator = Draft202012Validator(proposal_schema(harness, experience))
+            for domain, proposal in proposals.items():
+                _check(validator.is_valid(proposal), "Invalid reviewer proposal")
+                if proposal["edits"]:
+                    reruns.append(domain)
+            _check(reruns or index == rounds, "Observation continued after no edits")
+        _check(list(trials) == ["base", *reruns], "Missing or unexpected rerun")
         for branch, trial in trials.items():
             start = next(starts, {})
             _check(
@@ -203,27 +294,53 @@ def _audit_observation(path):
             validate_run(trial)
             expected_actions.extend(trial["trajectory"])
             if branch != "base":
-                proposal = _read(folder / branch / "proposal.json")
+                proposal = proposals[branch]
                 _check(
-                    proposal == trial["proposal"]
+                    proposal == trial.get("proposal", proposal)
                     and revise(harness, proposal, target, experience) == trial["harness"],
                     "Invalid candidate harness",
                 )
-        if index < len(history):
+        if index <= rounds:
             decision = _read(folder / "chair.json")
-            harness = compose(trials, decision)
+            _check(decision == base["chair_decision"], "Chair decision mismatch")
+            if archived:
+                harness = {
+                    "version": harness["version"] + 1,
+                    **{
+                        key: trials[source]["harness"][key]
+                        for key, source in decision["composition"].items()
+                    },
+                }
+                _check(harness == base["adopted_harness"], "Archived harness mismatch")
+                continue
+            pool = pool_observations(trials)
+            _audit_chair(harness, pool, decision, target, experience, final_only=not reruns)
+            event = decisions[index - 1]
+            harness = decision["next_harness"]
             _check(
-                decision == base["chair_decision"] and harness == base["adopted_harness"],
-                "Chair composition mismatch",
+                event["round"] == index
+                and event["decision"] == decision
+                and _read(folder / "evidence_map.json")
+                == base["evidence_map"]
+                == pool["evidence_map"]
+                and (not reruns or _read(path / f"H{index + 1}.json") == harness),
+                "Chair evidence or harness mismatch",
             )
     _check(
         actions == expected_actions and next(starts, None) is None, "Trajectory differs from log"
     )
     final = history[-1]
+    if rounds and not archived:
+        decision = _read(path / "chair.json")
+        _check(decision == final["chair_decision"], "Final Chair decision mismatch")
+        report = decision["prediction"]
+        local_graph = reviewed_graph(pool, report)
+    else:
+        report, local_graph = final["prediction"], final["local_graph"]
     _check(
-        events[freeze]["report"] == _read(path / "report.json") == final["prediction"]
-        and _read(path / "local_graph.json") == final["local_graph"],
-        "Final output differs from Constructor",
+        events[freeze]["report"] == _read(path / "report.json") == report
+        and _read(path / "local_graph.json") == local_graph,
+        "Final output differs from frozen decision",
     )
     if complete["feedback"]:
         state = publish(
@@ -240,7 +357,7 @@ def _audit_observation(path):
         "task": path.name,
         "passes": len(history),
         "constructor_runs": complete["constructor_runs"],
-        "functions": len(final["prediction"]["functions"]),
+        "functions": len(report["functions"]),
         "feedback": complete["feedback"],
     }
 
